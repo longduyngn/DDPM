@@ -27,6 +27,9 @@ JOBS = {
     'cifar10': ('cifar10', 'checkpoints/cifar10_linear_100k/ema_0100000.pt', ('metrics', 'memorization')),
     'cifar10_cosine': ('cifar10_cosine', 'checkpoints/cifar10_cosine/ema_0100000.pt',
                        ('metrics', 'memorization')),
+    # full GAN-comparison metric set (src/metrics.py): 50k samples, mode coverage, density/coverage, L2 memorization
+    'cifar10_gan_setting': ('cifar10', 'checkpoints/cifar10_linear_100k/ema_0100000.pt', ('gan_setting',)),
+    'cifar10_cosine_gan_setting': ('cifar10_cosine', 'checkpoints/cifar10_cosine/ema_0100000.pt', ('gan_setting',)),
     'cifar10_cosine_sweep': ('cifar10_cosine', 'checkpoints/cifar10_cosine/ema_0100000.pt', ('sweep',)),
 }
 
@@ -60,6 +63,8 @@ def run_job(job: str, num: int = 10000, sweep_num: int = 5000):
     if 'metrics' in tasks:
         # train + test FID (+IS on CIFAR-10), VLB NLL, rate-distortion and DDIM ODE reconstruction
         sh(*run, '--stage', 'eval', '--num', str(num), '--num-real', '50000')
+    if 'gan_setting' in tasks:
+        sh(*run, '--stage', 'eval', '--num', '50000', '--num-real', '50000', '--mem-num', '5000')
     if 'sweep' in tasks:
         sh(*run, '--stage', 'eval', '--sweep-only', '--sweep-num', str(sweep_num), '--num-real', '10000')
     if 'memorization' in tasks:
@@ -72,7 +77,7 @@ def run_job(job: str, num: int = 10000, sweep_num: int = 5000):
 
 
 @app.local_entrypoint()
-def main(jobs: str = ','.join(JOBS), num: int = 10000, sweep_num: int = 5000):
+def main(jobs: str = 'cifar10_gan_setting,cifar10_cosine_gan_setting', num: int = 10000, sweep_num: int = 5000):
     calls = [run_job.spawn(n, num, sweep_num) for n in jobs.split(',')]
     for n, c in zip(jobs.split(','), calls):
         print(n, c.object_id)

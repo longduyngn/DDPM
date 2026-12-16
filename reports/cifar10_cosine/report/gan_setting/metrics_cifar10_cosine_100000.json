@@ -1,0 +1,126 @@
+{
+  "run": "cifar10_cosine",
+  "model_type": "ddpm",
+  "step": 100000,
+  "images_seen": 25600000,
+  "sampler": "ddim",
+  "nfe": 100,
+  "steps": 100,
+  "ddim_steps": 100,
+  "eta": "0.0",
+  "spacing": "linear",
+  "num_fake": 50000,
+  "num_real": 50000,
+  "sample_seconds": 1895.9,
+  "samples_per_sec": 26.37,
+  "inception_score_mean": 8.902573819301203,
+  "inception_score_std": 0.1382147972325324,
+  "frechet_inception_distance": 5.744784438907573,
+  "kernel_inception_distance_mean": 0.004533650875091552,
+  "kernel_inception_distance_std": 0.0007059238042363238,
+  "precision": 0.6603999733924866,
+  "recall": 0.5885999798774719,
+  "f_score": 0.622436229932964,
+  "test_fid": 7.786766677476294,
+  "test_kid_mean": 0.004377164840698242,
+  "test_precision": 0.6874399781227112,
+  "test_recall": 0.5888000130653381,
+  "num_test_real": 10000,
+  "density": 0.9041,
+  "coverage": 0.8749199509620667,
+  "modes_covered_20": 1.0,
+  "mode_entropy_norm_20": 0.9675801453668672,
+  "mode_kl_20": 0.030081361532211304,
+  "modes_covered_100": 0.9800000190734863,
+  "mode_entropy_norm_100": 0.9756595414176821,
+  "mode_kl_100": 0.06518390029668808,
+  "feat_pairwise_l2_gen": 19.51959991455078,
+  "feat_pairwise_l2_real": 19.508575439453125,
+  "feat_diversity_ratio": 1.0005651091814403,
+  "feat_std_ratio": 0.9941137338291023,
+  "mem_pixel_d1_mean": 9.669068336486816,
+  "mem_pixel_d1_median": 9.695755004882812,
+  "mem_pixel_d1_p05": 6.030259609222412,
+  "mem_pixel_d1_p01": 4.766818523406982,
+  "mem_pixel_d1_min": 2.1421241760253906,
+  "mem_pixel_ratio_mean": 0.973410964012146,
+  "mem_pixel_ratio_lt_0_7": 0.00039999998989515007,
+  "mem_pixel_ratio_lt_0_5": 0.00019999999494757503,
+  "mem_pixel_rms_d1_mean": 0.17445122521511097,
+  "mem_pixel_rms_d1_median": 0.1749327113145548,
+  "mem_pixel_rms_d1_p05": 0.10879912527087147,
+  "mem_feature_d1_mean": 12.452775001525879,
+  "mem_feature_d1_median": 12.54051685333252,
+  "mem_feature_d1_p05": 8.347787857055664,
+  "mem_feature_d1_p01": 6.998437404632568,
+  "mem_feature_d1_min": 5.164844512939453,
+  "mem_feature_ratio_mean": 0.9771081209182739,
+  "mem_feature_ratio_lt_0_7": 0.0,
+  "mem_feature_ratio_lt_0_5": 0.0,
+  "test_baseline_pixel_d1_mean": 9.07251262664795,
+  "test_baseline_pixel_d1_median": 9.131211280822754,
+  "test_baseline_pixel_d1_p05": 5.4190216064453125,
+  "mem_pixel_delta": -0.5965557098388672,
+  "test_baseline_feature_d1_mean": 11.795044898986816,
+  "test_baseline_feature_d1_median": 11.783711433410645,
+  "test_baseline_feature_d1_p05": 7.5020833015441895,
+  "mem_feature_delta": -0.6577301025390625,
+  "eval_split": "test",
+  "ddim_recon_mse": 0.0027435536112534464,
+  "ddim_recon_num": 512,
+  "vlb_nll_bpd": 3.6612972021102905,
+  "vlb_nll_num": 256,
+  "rate_distortion": [
+    {
+      "reverse_step": 100,
+      "rate_bpd": 0.0031857335125096142,
+      "distortion_rmse": 45.96459674835205
+    },
+    {
+      "reverse_step": 200,
+      "rate_bpd": 0.009113207925111055,
+      "distortion_rmse": 36.121418952941895
+    },
+    {
+      "reverse_step": 300,
+      "rate_bpd": 0.0166142750531435,
+      "distortion_rmse": 30.19958257675171
+    },
+    {
+      "reverse_step": 400,
+      "rate_bpd": 0.025814791209995747,
+      "distortion_rmse": 25.633378982543945
+    },
+    {
+      "reverse_step": 500,
+      "rate_bpd": 0.037461563013494015,
+      "distortion_rmse": 22.06623935699463
+    },
+    {
+      "reverse_step": 600,
+      "rate_bpd": 0.05318184196949005,
+      "distortion_rmse": 18.516273498535156
+    },
+    {
+      "reverse_step": 700,
+      "rate_bpd": 0.07661480829119682,
+      "distortion_rmse": 15.113185405731201
+    },
+    {
+      "reverse_step": 800,
+      "rate_bpd": 0.11776051111519337,
+      "distortion_rmse": 11.824899911880493
+    },
+    {
+      "reverse_step": 900,
+      "rate_bpd": 0.2177891954779625,
+      "distortion_rmse": 7.697983145713806
+    },
+    {
+      "reverse_step": 1000,
+      "rate_bpd": 2.1415836215019226,
+      "distortion_rmse": 0.6475116908550262
+    }
+  ],
+  "final_distortion_rmse": 0.6475116908550262
+}
