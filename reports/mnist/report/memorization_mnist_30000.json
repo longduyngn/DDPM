@@ -1,0 +1,28 @@
+{
+  "run": "mnist",
+  "step": 30000,
+  "num_samples": 10000,
+  "num_ref": 60000,
+  "ddim_steps": 100,
+  "ddpm_vs_train": {
+    "mean_L2": 8.884334564208984,
+    "median_L2": 9.059307098388672,
+    "min_L2": 1.949794054031372,
+    "mean_ratio_d1_d2": 0.947375476360321,
+    "frac_ratio_lt_0.5": 0.0
+  },
+  "real_test_vs_train": {
+    "mean_L2": 8.435651779174805,
+    "median_L2": 8.670642852783203,
+    "min_L2": 1.6549043655395508,
+    "mean_ratio_d1_d2": 0.9416090846061707,
+    "frac_ratio_lt_0.5": 0.0
+  },
+  "vae_vs_train": {
+    "mean_L2": 9.156248092651367,
+    "median_L2": 9.578838348388672,
+    "min_L2": 2.567592144012451,
+    "mean_ratio_d1_d2": 0.985503077507019,
+    "frac_ratio_lt_0.5": 0.0
+  }
+}
