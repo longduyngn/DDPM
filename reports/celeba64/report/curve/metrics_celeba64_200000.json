@@ -1,0 +1,16 @@
+{
+  "run": "celeba64",
+  "step": 200000,
+  "sampler": "ddim",
+  "steps": 100,
+  "ddim_steps": 100,
+  "eta": "0.0",
+  "spacing": "linear",
+  "num_fake": 10000,
+  "num_real": 50000,
+  "sample_seconds": 2193.39,
+  "frechet_inception_distance": 7.834563524038344,
+  "test_fid": 8.282744755502563,
+  "num_test_real": 5000,
+  "eval_split": "test"
+}

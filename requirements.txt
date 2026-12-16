@@ -2,4 +2,6 @@ torch>=2.4
 torchvision
 numpy
 Pillow
-torch-fidelity  # evaluate.py only
+matplotlib
+torch-fidelity
+datasets

@@ -1,4 +1,4 @@
-"""Build a folder for `kaggle kernels push` from notebook/kaggle_train.ipynb.
+"""Build a folder for `kaggle kernels push` from notebook/kaggle/kaggle_train.ipynb.
 
     python tools/make_kaggle_kernel.py --user <kaggle-name> --run mnist --max-hours 3
     kaggle kernels push -p build/kaggle_mnist --accelerator NvidiaTeslaT4
@@ -16,10 +16,10 @@ if __name__ == '__main__':
     args = p.parse_args()
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, 'notebook', 'kaggle_train.ipynb')) as f:
+    with open(os.path.join(root, 'notebook', 'kaggle', 'kaggle_train.ipynb')) as f:
         nb = json.load(f)
     settings = {'RUN': repr(args.run), 'MODE': "'train'", 'SESSION': '1',
-                'MAX_HOURS': str(args.max_hours), 'EVALUATE': 'True'}
+                'MAX_HOURS': str(args.max_hours), 'EVALUATE': 'True', 'DDIM_SWEEP': 'False'}
     cell = next(c for c in nb['cells'] if c['cell_type'] == 'code')
     source = ''.join(cell['source'])
     for key, value in settings.items():

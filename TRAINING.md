@@ -21,7 +21,7 @@ around 110k for the 64×64 runs. The smoke test prints the real speed.
 1. Push this code to GitHub (the notebook clones it).
 2. Each person: phone-verify the Kaggle account (needed for GPU and internet) and check that at
    least 25 GPU hours of weekly quota remain.
-3. Import `notebook/kaggle_train.ipynb`, set Accelerator = **GPU T4 x2**, Internet = **On**.
+3. Import `notebook/kaggle/kaggle_train.ipynb` (hoặc `notebook/colab/colab_train.ipynb` trên Colab), set Accelerator = **GPU T4 x2**, Internet = **On**.
 4. Add the dataset: person 3 `jessicali9530/celeba-dataset`; person 4 an LSUN bedroom image
    dataset (search Kaggle for "lsun bedroom"; set `SOURCE` if it is not found automatically).
 

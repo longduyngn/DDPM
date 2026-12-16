@@ -1,0 +1,16 @@
+{
+  "run": "bedroom64",
+  "step": 125000,
+  "sampler": "ddim",
+  "steps": 100,
+  "ddim_steps": 100,
+  "eta": "0.0",
+  "spacing": "linear",
+  "num_fake": 10000,
+  "num_real": 50000,
+  "sample_seconds": 2068.03,
+  "frechet_inception_distance": 8.616337401490739,
+  "test_fid": 11.201558997612324,
+  "num_test_real": 5000,
+  "eval_split": "test"
+}
