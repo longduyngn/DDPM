@@ -3,9 +3,10 @@
     python tools/make_figures.py reports/cifar10 --title "CIFAR-10"
 
 Produces (when the corresponding logs/metrics exist):
-- loss.png            training MSE loss vs step
+- loss.png            training loss vs step (DDPM MSE or GAN G/D losses)
 - fid_curve.png       FID vs training step
 - is_curve.png        Inception Score (+/- std) vs training step (CIFAR-10)
+- prc_curve.png       Precision, Recall & Coverage vs training step (mode collapse diagnostics)
 - rate_distortion.png DDPM Fig. 5 style Rate (bits/dim) & Distortion (RMSE [0,255]) curves
 - ddim_sweep.png      DDIM Table 1 / Fig. 4 style FID & sampling time vs steps S and eta
 """
@@ -42,12 +43,26 @@ def plot_loss(folder, title):
         rows = list(csv.DictReader(f))
     if not rows:
         return False
-    last = {int(r['step']): float(r['loss']) for r in rows}
-    steps = sorted(last)
+
     fig, ax = plt.subplots(figsize=(8, 3.5))
-    ax.plot([s / 1000 for s in steps], [last[s] for s in steps])
+    if 'loss' in rows[0]:
+        last = {int(r['step']): float(r['loss']) for r in rows}
+        steps = sorted(last)
+        ax.plot([s / 1000 for s in steps], [last[s] for s in steps])
+        ax.set_ylabel('training loss (MSE)')
+    elif 'loss_g' in rows[0] and 'loss_d' in rows[0]:
+        last_g = {int(r['step']): float(r['loss_g']) for r in rows}
+        last_d = {int(r['step']): float(r['loss_d']) for r in rows}
+        steps = sorted(last_g)
+        xs = [s / 1000 for s in steps]
+        ax.plot(xs, [last_g[s] for s in steps], label='Generator (G)', alpha=0.9)
+        ax.plot(xs, [last_d[s] for s in steps], label='Discriminator (D)', alpha=0.9)
+        ax.set_ylabel('adversarial loss')
+        ax.legend()
+    else:
+        plt.close(fig)
+        return False
     ax.set_xlabel('step (thousands)')
-    ax.set_ylabel('training loss (MSE)')
     ax.set_title(title)
     ax.grid(alpha=0.3)
     fig.savefig(os.path.join(folder, 'loss.png'), dpi=130, bbox_inches='tight')
@@ -113,6 +128,39 @@ def plot_fid_and_is(folder, title):
         is_fig.savefig(os.path.join(folder, 'is_curve.png'), dpi=130, bbox_inches='tight')
     plt.close(is_fig)
     return has_fid, has_is
+
+
+def plot_prc_curve(folder, title):
+    report = os.path.join(folder, 'report')
+    curve_dir = os.path.join(report, 'curve')
+    final_dir = os.path.join(report, 'final')
+    metrics_spec = [
+        ('precision', 'Precision (fidelity)', 'o-'),
+        ('recall', 'Recall (mode coverage)', 's-'),
+        ('coverage', 'Coverage (k=5)', '^-'),
+        ('modes_covered_100', 'Modes covered (K=100)', 'd--'),
+    ]
+    fig, ax = plt.subplots(figsize=(6.5, 4))
+    has_any = False
+    for idx, (key, label, style) in enumerate(metrics_spec):
+        pts = read_metric_series(curve_dir, key)
+        fin = read_metric_series(final_dir, key) or read_metric_series(report, key)
+        combined = {**pts, **fin}
+        if combined:
+            has_any = True
+            xs = [s / 1000 for s in sorted(combined)]
+            ys = [combined[s][0] for s in sorted(combined)]
+            ax.plot(xs, ys, style, color=f'C{idx}', label=label, alpha=0.9)
+    if has_any:
+        ax.set_xlabel('step (thousands)')
+        ax.set_ylabel('score (higher is better)')
+        ax.set_ylim(0.0, 1.05)
+        ax.grid(alpha=0.3)
+        ax.legend()
+        ax.set_title(f'{title}: Fidelity & Mode Coverage Diagnostics')
+        fig.savefig(os.path.join(folder, 'prc_curve.png'), dpi=130, bbox_inches='tight')
+    plt.close(fig)
+    return has_any
 
 
 def plot_rate_distortion(folder, title):
@@ -223,6 +271,8 @@ if __name__ == '__main__':
         made.append('fid_curve.png')
     if has_is:
         made.append('is_curve.png')
+    if plot_prc_curve(args.folder, title):
+        made.append('prc_curve.png')
     if plot_rate_distortion(args.folder, title):
         made.append('rate_distortion.png')
     if plot_ddim_sweep(args.folder, title):

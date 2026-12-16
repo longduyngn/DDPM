@@ -8,6 +8,7 @@ import torch.distributed as dist
 from torchvision.utils import save_image
 
 from src.config import config_from_dict
+from src.gan import build_gan
 from src.network import UNet
 
 
@@ -40,6 +41,8 @@ def cleanup_distributed():
 def update_ema(ema_model, model, decay):
     torch._foreach_lerp_([p.data for p in ema_model.parameters()],
                          [p.data for p in model.parameters()], 1 - decay)
+    for eb, mb in zip(ema_model.buffers(), model.buffers()):
+        eb.copy_(mb)
 
 
 def save_atomic(obj, path):
@@ -63,7 +66,7 @@ def load_ema_model(checkpoint_path, device):
     """Load the EMA weights (use these for sampling) from latest.pt or an ema_*.pt file."""
     ckpt = torch.load(checkpoint_path, map_location='cpu')
     cfg = config_from_dict(ckpt['config'])
-    model = UNet(cfg)
+    model = UNet(cfg) if cfg.model_type == 'ddpm' else build_gan(cfg)[0]
     model.load_state_dict(ckpt['ema'])
     return model.to(device).eval(), cfg, ckpt['step']
 

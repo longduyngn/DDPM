@@ -1,0 +1,585 @@
+\documentclass[12pt,a4paper]{report}
+
+% Encoding and language
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+
+% Page layout
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\setlength{\emergencystretch}{3em}   % reduce overfull hbox
+\usepackage{microtype}               % improved justification/line breaking
+
+% Math & tables
+\usepackage{amsmath, amssymb, amsfonts, amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+
+% Lists & captions
+\usepackage{enumitem}
+\setlist{itemsep=0.25em, topsep=0.5em}
+\usepackage[font=small, labelfont=bf]{caption}
+
+% Graphics and float placement
+% Tip: add [demo] to graphicx if you want to test-compile before adding image files
+\usepackage{graphicx}
+\usepackage{float}
+
+% Hyperlinks (load last)
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+% ==================== TITLE PAGE ====================
+\begin{titlepage}
+    \centering
+    {\large HANOI UNIVERSITY OF SCIENCE AND TECHNOLOGY \par}
+    {\large SCHOOL OF INFORMATION AND COMMUNICATIONS TECHNOLOGY \par}
+    \vspace{1.8cm}
+
+    % HUST 70th Anniversary Logo (1956 - 2026) -- upload figures/hust_logo.png to Overleaf
+    \includegraphics[width=0.32\textwidth]{figures/hust_logo.png}
+
+    \vspace{1.6cm}
+    {\LARGE \textbf{PROJECT REPORT} \par}
+    \vspace{0.7cm}
+    {\Large \textbf{TOPIC: Denoising Diffusion Probabilistic Models (DDPM \& DDIM)} \par}
+    \vspace{1.5cm}
+
+    \begin{tabular}{rl}
+        \textbf{Course:} & Project I \\[0.2cm]
+        \textbf{Course Code:} & IT3910E \\[0.2cm]
+        \textbf{Supervisor:} & Tran Duc Duy \\[0.3cm]
+        \textbf{Students:} & 1. Nguyen Duy Long \quad (\textbf{ID:} 202416715) \\[0.15cm]
+                           & 2. Nguyen Huu Duc Anh \quad (\textbf{ID:} 202416655) \\[0.15cm]
+                           & 3. [Student 3 Name] \quad (\textbf{ID:} [Student 3 ID]) \\[0.15cm]
+                           & 4. Tran Nhat Uy \quad (\textbf{ID:} 202416763) \\
+    \end{tabular}
+
+    \vfill
+    {\large HANOI, 2026 \par}
+\end{titlepage}
+
+% ==================== FRONT MATTER ====================
+\pagenumbering{roman}
+
+\chapter*{PREFACE}
+\addcontentsline{toc}{chapter}{PREFACE}
+
+In recent years, deep generative models have emerged as a central research area in Artificial Intelligence. Rather than solely classifying or recognizing existing inputs, generative models aim to learn the underlying probability distribution of real data in order to synthesize novel, high-fidelity samples. Among these approaches, diffusion models---most notably Denoising Diffusion Probabilistic Models (DDPM) and Denoising Diffusion Implicit Models (DDIM)---have demonstrated remarkable sample quality and training stability without requiring adversarial discriminators.
+
+This report presents our team's end-to-end PyTorch implementation and experimental study of DDPM and DDIM, expanding from an initial MNIST prototype into a modular, multi-dataset training and evaluation framework. We implement the PixelCNN++-style U-Net backbone, both linear and cosine noise schedules, distributed mixed-precision training, and a comprehensive evaluation suite covering Fr\'echet Inception Distance (FID), Inception Score (IS), Variational Lower Bound (VLB) negative log-likelihood, Rate-Distortion curves, DDIM ODE reconstruction error, and Spherical Linear Interpolation (SLERP). Experiments are conducted across MNIST, Fashion-MNIST, CIFAR-10, CelebA-64, and LSUN Bedroom-64.
+
+We would like to express our sincere gratitude to our supervisor, Tran Duc Duy, for his dedicated guidance and feedback throughout Project I.
+
+\tableofcontents
+\clearpage
+
+% ==================== MAIN MATTER ====================
+\pagenumbering{arabic}
+
+% -------------------- CHAPTER 1 --------------------
+\chapter{INTRODUCTION}
+
+\section{Background and Motivation}
+The fundamental goal of generative modeling is to approximate an unknown data distribution $p_{\text{data}}(x)$ so that new samples $x$ can be drawn with realistic structure and diversity. Classical approaches such as Variational Autoencoders (VAE) and Generative Adversarial Networks (GAN) map a low-dimensional latent vector to image space; however, VAEs often suffer from blurry reconstructions due to likelihood/bottleneck trade-offs, while GANs can experience unstable adversarial optimization and mode collapse.
+
+Denoising Diffusion Probabilistic Models (DDPM) (Ho et al., 2020) address these limitations by formulating generation as iterative denoising directly in pixel space. A fixed forward process gradually corrupts clean images with Gaussian noise until they approach an isotropic Gaussian distribution, while a parameterized neural network learns the reverse transitions. Subsequent advances---including Denoising Diffusion Implicit Models (DDIM) (Song et al., 2021) and cosine noise schedules from Improved DDPM (Nichol \& Dhariwal, 2021)---dramatically accelerate sampling and improve likelihood performance.
+
+\section{Project Objectives}
+The main objectives of this project are as follows:
+\begin{itemize}
+    \item Study the mathematical foundations of DDPM, DDIM, and Improved DDPM noise schedules.
+    \item Build a modular, paper-faithful PyTorch codebase supporting reproducible multi-GPU and cloud training (Modal, Kaggle, and Google Colab).
+    \item Implement comprehensive quantitative and qualitative evaluation pipelines, including FID, IS, VLB bits/dim, Rate-Distortion, DDIM ODE reconstruction MSE, and SLERP latent interpolation.
+    \item Compare linear and cosine noise schedules empirically across multiple benchmarks: MNIST, Fashion-MNIST, CIFAR-10, CelebA-64, and LSUN Bedroom-64.
+\end{itemize}
+
+\section{Scope and Team Organization}
+The repository evolved from an initial single-notebook MNIST prototype (\path{notebook/DDPM.ipynb}) into a unified framework (\texttt{run.py} and \texttt{src/}) with 12 configuration presets spanning resolutions of $32 \times 32$ (\texttt{mnist}, \texttt{fashion\_mnist}, \texttt{cifar10}), $64 \times 64$ (\texttt{celeba64}, \texttt{bedroom64}), and $256 \times 256$ (\texttt{celeba\_hq}, \texttt{bedroom}). To manage the heavy compute requirements of training multi-million-parameter diffusion models across multiple datasets and schedules, our four-member team coordinated training and evaluation workflows across Kaggle T4$\times$2, Google Colab, and Modal L4/L40S GPUs with checkpoint resume support.
+
+% -------------------- CHAPTER 2 --------------------
+\chapter{THEORETICAL FOUNDATION}
+
+\section{Forward Diffusion Process}
+Given a real data sample $x_0 \sim q(x_0)$ normalized to $[-1, 1]^D$ ($D = C \times H \times W$), the forward diffusion process is defined as a fixed Markov chain of length $T$ that incrementally adds Gaussian noise according to a variance schedule $\{\beta_t\}_{t=1}^T$ with $\beta_t \in (0, 1)$:
+\begin{equation}
+    q(x_t \mid x_{t-1}) = \mathcal{N}\left(x_t; \sqrt{1 - \beta_t}\, x_{t-1},\, \beta_t \mathbf{I}\right), \quad t = 1, 2, \dots, T.
+\end{equation}
+Letting $\alpha_t = 1 - \beta_t$ and $\bar{\alpha}_t = \prod_{s=1}^{t} \alpha_s$, the Gaussian transitions compose analytically, enabling direct sampling of $x_t$ at any arbitrary timestep $t$ from $x_0$:
+\begin{equation}
+    q(x_t \mid x_0) = \mathcal{N}\left(x_t; \sqrt{\bar{\alpha}_t}\, x_0,\, (1 - \bar{\alpha}_t)\mathbf{I}\right),
+\end{equation}
+which admits the reparameterized closed-form expression used during training:
+\begin{equation}
+    x_t = \sqrt{\bar{\alpha}_t}\, x_0 + \sqrt{1 - \bar{\alpha}_t}\,\epsilon, \quad \epsilon \sim \mathcal{N}(0, \mathbf{I}).
+    \label{eq:forward_closed}
+\end{equation}
+Furthermore, by Bayes' theorem, the forward process posterior conditioned on $x_0$ is tractable and Gaussian for $t \ge 1$ (defining $\bar{\alpha}_0 = 1$):
+\begin{equation}
+    q(x_{t-1} \mid x_t, x_0) = \mathcal{N}\left(x_{t-1};\, \tilde{\mu}_t(x_t, x_0),\, \tilde{\beta}_t \mathbf{I}\right),
+    \label{eq:true_posterior}
+\end{equation}
+where
+\begin{equation}
+    \tilde{\mu}_t(x_t, x_0) = \frac{\sqrt{\bar{\alpha}_{t-1}}\,\beta_t}{1 - \bar{\alpha}_t}\, x_0 + \frac{\sqrt{\alpha_t}\,(1 - \bar{\alpha}_{t-1})}{1 - \bar{\alpha}_t}\, x_t, \qquad
+    \tilde{\beta}_t = \frac{1 - \bar{\alpha}_{t-1}}{1 - \bar{\alpha}_t}\,\beta_t.
+    \label{eq:posterior_params}
+\end{equation}
+
+\section{Noise Schedules}
+The schedule $\beta_t$ governs the Signal-to-Noise Ratio $\text{SNR}(t) = \frac{\bar{\alpha}_t}{1 - \bar{\alpha}_t}$ over $T = 1000$ steps. Two schedules are studied in this project:
+\begin{itemize}
+    \item \textbf{Linear Schedule (Ho et al., 2020):} $\beta_t$ increases linearly from $\beta_1 = 10^{-4}$ to $\beta_T = 0.02$. Because $\alpha_t$ shrinks aggressively at large $t$, the final steps near $t = T$ carry negligible signal ($\bar{\alpha}_T \approx 4 \times 10^{-5}$).
+    \item \textbf{Cosine Schedule (Nichol \& Dhariwal, 2021):} $\bar{\alpha}_t$ is defined smoothly via a shifted cosine function to avoid overly rapid signal destruction in intermediate timesteps:
+    \begin{equation}
+        \begin{aligned}
+            f(t) &= \cos^2\!\left(\frac{t/T + s}{1 + s} \cdot \frac{\pi}{2}\right), \\
+            \bar{\alpha}_t^{\text{raw}} &= \frac{f(t)}{f(0)}, \quad s = 0.008,
+        \end{aligned}
+    \end{equation}
+    with $\beta_t = \min\!\left(1 - \frac{\bar{\alpha}_t^{\text{raw}}}{\bar{\alpha}_{t-1}^{\text{raw}}},\, 0.999\right)$ (and $\bar{\alpha}_t = \prod_{s=1}^t (1 - \beta_s)$ recomputed in \texttt{float64} after clamping). Compared with the linear schedule, the cosine schedule maintains higher $\text{SNR}(t)$ across small and moderate $t$, allocating greater denoising resolution to fine-grained local details.
+\end{itemize}
+
+\section{Reverse Denoising Process, Training Objective, and VLB Metrics}
+\label{sec:ddpm_loss}
+The reverse process approximates the true posterior $q(x_{t-1} \mid x_t, x_0)$ using a learned Markov chain starting from $p(x_T) = \mathcal{N}(0, \mathbf{I})$:
+\begin{equation}
+    p_\theta(x_{t-1} \mid x_t) = \mathcal{N}\left(x_{t-1}; \mu_\theta(x_t, t), \Sigma_\theta(x_t, t)\right).
+\end{equation}
+The neural network $\epsilon_\theta(x_t, t)$ is trained to predict the noise $\epsilon$ added in Equation~\eqref{eq:forward_closed}, yielding the clean-image estimate
+\begin{equation}
+    \hat{x}_0(x_t, t) = \frac{x_t - \sqrt{1 - \bar{\alpha}_t}\,\epsilon_\theta(x_t, t)}{\sqrt{\bar{\alpha}_t}}.
+    \label{eq:x0_pred}
+\end{equation}
+Without clipping, substituting $\hat{x}_0$ into $\tilde{\mu}_t(x_t, \hat{x}_0)$ simplifies algebraically to:
+\begin{equation}
+    \mu_\theta(x_t, t) = \frac{1}{\sqrt{\alpha_t}} \left( x_t - \frac{\beta_t}{\sqrt{1 - \bar{\alpha}_t}} \epsilon_\theta(x_t, t) \right).
+\end{equation}
+In our DDPM sampler implementation, $\hat{x}_0$ is clipped to $[-1, 1]$ before computing $\mu_\theta(x_t, t) = \tilde{\mu}_t(x_t, \text{clip}(\hat{x}_0, -1, 1))$ via Equation~\eqref{eq:posterior_params}, and ancestral sampling iterates from $t = T$ down to $1$ with fixed sampling variance $\sigma_t^2 = \beta_t$:
+\begin{equation}
+    x_{t-1} = \tilde{\mu}_t\!\left(x_t, \text{clip}\big(\hat{x}_0(x_t, t), -1, 1\big)\right) + \sigma_t z,
+\end{equation}
+where $z \sim \mathcal{N}(0, \mathbf{I})$ for $t > 1$ and $z = 0$ at $t = 1$.
+
+For optimization, rather than directly minimizing the Variational Lower Bound (VLB) of the negative log-likelihood,
+\begin{equation}
+    \begin{aligned}
+        \mathcal{L}_{\text{VLB}} ={}& \underbrace{D_{\text{KL}}\big(q(x_T \mid x_0) \,\|\, p(x_T)\big)}_{L_T} \\
+        &+ \sum_{t=2}^{T} \underbrace{D_{\text{KL}}\big(q(x_{t-1} \mid x_t, x_0) \,\|\, p_\theta(x_{t-1} \mid x_t)\big)}_{L_{t-1}} \\
+        &+ \underbrace{\big(-\log p_\theta(x_0 \mid x_1)\big)}_{L_0},
+    \end{aligned}
+\end{equation}
+we train with the unweighted simplified MSE objective (DDPM Algorithm~1):
+\begin{equation}
+    \mathcal{L}_{\text{simple}}(\theta) = \mathbb{E}_{t \sim \mathcal{U}\{1,\dots,T\},\, x_0,\, \epsilon \sim \mathcal{N}(0,\mathbf{I})}\left[ \|\epsilon - \epsilon_\theta(x_t, t)\|^2 \right].
+\end{equation}
+
+During evaluation, $\mathcal{L}_{\text{VLB}}$ is measured in bits per dimension ($\text{bpd} = \frac{\mathcal{L}_{\text{VLB}}}{D \ln 2}$) using the clipped posterior variance $\Sigma_\theta(x_t, t) = \tilde{\sigma}_t^2 \mathbf{I}$ (where $\tilde{\sigma}_t^2 = \tilde{\beta}_t$ for $t \ge 2$ and $\tilde{\sigma}_1^2 = \beta_1$). This matches the true posterior variance in $L_{t-1}$ so that each KL term simplifies to a scaled mean-squared error:
+\begin{equation}
+    L_{t-1} = \frac{1}{2\tilde{\beta}_t} \left\| \tilde{\mu}_t(x_t, x_0) - \tilde{\mu}_t\big(x_t, \text{clip}(\hat{x}_0, -1, 1)\big) \right\|^2, \quad t \ge 2.
+\end{equation}
+For discrete 8-bit images scaled to $[-1, 1]$, the terminal reconstruction term $L_0$ uses the discretized Gaussian log-likelihood over pixel bins of width $2/255$:
+\begin{equation}
+    p_\theta(x_0 \mid x_1) = \prod_{i=1}^{D} \int_{\delta_-(x_0^{(i)})}^{\delta_+(x_0^{(i)})} \mathcal{N}\!\left(x;\, \tilde{\mu}_1^{(i)}(x_1, \text{clip}(\hat{x}_0, -1, 1)),\, \beta_1\right) dx,
+\end{equation}
+with $\delta_-(x) = x - \frac{1}{255}$ (or $-\infty$ if $x < -0.999$) and $\delta_+(x) = x + \frac{1}{255}$ (or $+\infty$ if $x > 0.999$).
+
+In addition, the cumulative KL along the reverse trajectory yields the \textbf{Rate-Distortion} curve at reverse steps $k = T - t + 1 \in \{100, 200, \dots, 1000\}$:
+\begin{equation}
+    \text{Rate}(k) = \frac{1}{D \ln 2}\left(L_T + \sum_{s=0}^{k-1} L_{T-s-1}\right), \qquad
+    \text{Distortion}(k) = \sqrt{\frac{1}{D}\left\|\hat{x}_{0,[0,255]}(x_t, t) - x_{0,[0,255]}\right\|^2},
+\end{equation}
+where $x_{[0,255]} = 127.5\,(x + 1)$ and the summation omits $L_0$ at $t=1$.
+
+\section{DDIM Sampling, Theoretical Speedup Proofs, and ODE Inversion}
+Standard DDPM sampling requires evaluating $\epsilon_\theta$ sequentially across all $T = 1000$ reverse Markov steps. Denoising Diffusion Implicit Models (DDIM)~\cite{song2020ddim} accelerate generation by $10\times$--$50\times$ using the \emph{exact same pretrained DDPM weights} because the training loss $\mathcal{L}_{\text{simple}}$ depends solely on the marginal distributions $q(x_t \mid x_0)$, not on the Markovian joint structure. Below we summarize the formal proofs establishing this equivalence. Throughout this section, we retain the notation $\bar{\alpha}_t = \prod_{s=1}^t (1 - \beta_s)$ from Section~\ref{sec:ddpm_loss} (denoted $\alpha_t$ in~\cite{song2020ddim}).
+
+\subsection{Sampling Equations and Noise Schedules}
+Given an $S$-step subsequence $\tau = (\tau_0, \dots, \tau_{S-1}) \subseteq \{0,\dots,T-1\}$ ($S \ll T$), each DDIM step maps $x_t$ to $x_{t_{\text{prev}}}$ ($t = \tau_i$, $t_{\text{prev}} = \tau_{i-1}$) via:
+\begin{equation}
+    \hat{x}_0 = \frac{x_t - \sqrt{1 - \bar{\alpha}_t}\,\epsilon_\theta(x_t, t)}{\sqrt{\bar{\alpha}_t}},
+\end{equation}
+\begin{equation}
+    x_{t_{\text{prev}}} = \sqrt{\bar{\alpha}_{t_{\text{prev}}}}\, \hat{x}_0 + \sqrt{\max\!\left(0,\, 1 - \bar{\alpha}_{t_{\text{prev}}} - \sigma_t^2\right)}\,\epsilon_\theta(x_t, t) + \sigma_t z,
+    \label{eq:ddim_step}
+\end{equation}
+where $z \sim \mathcal{N}(0, \mathbf{I})$ and
+\begin{equation}
+    \sigma_t(\eta) = \eta \sqrt{\frac{1 - \bar{\alpha}_{t_{\text{prev}}}}{1 - \bar{\alpha}_t}} \sqrt{1 - \frac{\bar{\alpha}_t}{\bar{\alpha}_{t_{\text{prev}}}}}.
+\end{equation}
+Here $\eta = 1$ recovers the stochastic DDPM posterior variance, whereas $\eta = 0$ removes stochastic noise ($\sigma_t = 0$) to yield a deterministic implicit sampler. In our codebase, \texttt{linear} schedules use $\tau_i = \lfloor \frac{T-1}{S-1} i \rfloor$ (linear spacing) or strictly increasing $\lfloor \frac{T-1}{(S-1)^2} i^2 \rfloor$ (quadratic spacing), whereas \texttt{cosine} schedules follow Improved DDPM constant striding $\tau_i = \lfloor \frac{T}{S} i \rfloor$ ($i = 0,\dots,S-1$) to avoid $t = T - 1$ where $\bar{\alpha}_t \approx 0$. An optional $\sigma_t = \hat{\sigma}_t = \sqrt{1 - \bar{\alpha}_t / \bar{\alpha}_{t_{\text{prev}}}}$ mode (\texttt{--eta hat}) is also supported.
+
+\subsection{Non-Markovian Equivalence and Fast Sampling Proofs}
+Consider the family of non-Markovian inference distributions indexed by $\sigma = (\sigma_1, \dots, \sigma_T) \in \mathbb{R}_{\ge 0}^T$:
+\begin{equation}
+    q_\sigma(x_{1:T} \mid x_0) := q_\sigma(x_T \mid x_0) \prod_{t=2}^{T} q_\sigma(x_{t-1} \mid x_t, x_0),
+\end{equation}
+where $q_\sigma(x_T \mid x_0) = \mathcal{N}(\sqrt{\bar{\alpha}_T}\,x_0, (1 - \bar{\alpha}_T)\mathbf{I})$ and, for $t \in \{2,\dots,T\}$ with $\sigma_t^2 \le 1 - \bar{\alpha}_{t-1}$,
+\begin{equation}
+    q_\sigma(x_{t-1} \mid x_t, x_0) = \mathcal{N}\!\left(\sqrt{\bar{\alpha}_{t-1}}\,x_0 + \sqrt{1 - \bar{\alpha}_{t-1} - \sigma_t^2}\,\frac{x_t - \sqrt{\bar{\alpha}_t}\,x_0}{\sqrt{1 - \bar{\alpha}_t}},\, \sigma_t^2 \mathbf{I}\right).
+    \label{eq:q_sigma_cond}
+\end{equation}
+
+\begin{lemma}[Marginal Consistency, {\cite[Lemma~1]{song2020ddim}}]
+For any valid $\sigma$, the marginal distributions under $q_\sigma$ coincide identically with the DDPM forward marginals:
+\begin{equation}
+    q_\sigma(x_t \mid x_0) = \mathcal{N}\!\left(\sqrt{\bar{\alpha}_t}\,x_0,\, (1 - \bar{\alpha}_t)\mathbf{I}\right) \qquad \forall\, t \in \{1,\dots,T\}.
+\end{equation}
+\end{lemma}
+\begin{proof}
+We proceed by backward induction from $t = T$ down to $t = 1$. The base case $t = T$ holds by definition. Suppose $q_\sigma(x_t \mid x_0) = \mathcal{N}(\sqrt{\bar{\alpha}_t}\,x_0, (1 - \bar{\alpha}_t)\mathbf{I})$. Equation~\eqref{eq:q_sigma_cond} defines an affine linear-Gaussian transition $q_\sigma(x_{t-1} \mid x_t, x_0) = \mathcal{N}(A_t x_t + b_t, \sigma_t^2 \mathbf{I})$ with $A_t = \sqrt{\frac{1 - \bar{\alpha}_{t-1} - \sigma_t^2}{1 - \bar{\alpha}_t}}\,\mathbf{I}$ and $b_t = \left(\sqrt{\bar{\alpha}_{t-1}} - \sqrt{1 - \bar{\alpha}_{t-1} - \sigma_t^2}\frac{\sqrt{\bar{\alpha}_t}}{\sqrt{1 - \bar{\alpha}_t}}\right)x_0$. By standard Gaussian marginalization, $q_\sigma(x_{t-1} \mid x_0) = \int q_\sigma(x_t \mid x_0)\, q_\sigma(x_{t-1} \mid x_t, x_0)\, dx_t = \mathcal{N}(\mu_{t-1}, \Sigma_{t-1})$, where:
+\begin{align*}
+    \mu_{t-1} &= A_t\big(\sqrt{\bar{\alpha}_t}\,x_0\big) + b_t = \sqrt{\bar{\alpha}_{t-1}}\,x_0, \\
+    \Sigma_{t-1} &= \sigma_t^2 \mathbf{I} + A_t(1 - \bar{\alpha}_t)\mathbf{I}A_t^\top = \sigma_t^2\mathbf{I} + (1 - \bar{\alpha}_{t-1} - \sigma_t^2)\mathbf{I} = (1 - \bar{\alpha}_{t-1})\mathbf{I}.
+\end{align*}
+Hence $q_\sigma(x_{t-1} \mid x_0) = \mathcal{N}(\sqrt{\bar{\alpha}_{t-1}}\,x_0, (1 - \bar{\alpha}_{t-1})\mathbf{I})$ for all $t \in \{1,\dots,T\}$, independent of $\sigma$.
+\end{proof}
+
+Next, define the matching generative process $p_\theta(x_{0:T}) = p(x_T)\prod_{t=1}^T p_\theta^{(t)}(x_{t-1} \mid x_t)$ with $p_\theta^{(t)}(x_{t-1} \mid x_t) = q_\sigma(x_{t-1} \mid x_t, \hat{x}_0^{(t)})$ for $t > 1$ and $p_\theta^{(1)}(x_0 \mid x_1) = \mathcal{N}(\hat{x}_0^{(1)}, \sigma_1^2 \mathbf{I})$, where $\hat{x}_0^{(t)} = (x_t - \sqrt{1 - \bar{\alpha}_t}\,\epsilon_\theta(x_t, t))/\sqrt{\bar{\alpha}_t}$.
+
+\begin{theorem}[Objective Equivalence \& Zero-Retraining Property, {\cite[Theorem~1]{song2020ddim}}]
+For any $\sigma > 0$, the non-Markovian variational objective
+\begin{equation}
+    J_\sigma(\epsilon_\theta) := \mathbb{E}_{x_{0:T} \sim q_\sigma}\!\left[\log q_\sigma(x_{1:T} \mid x_0) - \log p_\theta(x_{0:T})\right]
+\end{equation}
+is equivalent up to an additive constant $C$ to a weighted DDPM score-matching objective $L_\gamma(\epsilon_\theta) := \sum_{t=1}^T \gamma_t\,\mathbb{E}_{x_0, \epsilon}\!\left[\|\epsilon - \epsilon_\theta(x_t, t)\|_2^2\right]$ with strictly positive weights $\gamma_t > 0$. Consequently, the minimizer of DDPM's unweighted $\mathcal{L}_{\text{simple}}$ is also Bayes-optimal for $J_\sigma$.
+\end{theorem}
+\begin{proof}
+Factorizing $J_\sigma(\epsilon_\theta)$ analogously to the DDPM ELBO yields a $\theta$-independent prior KL $D_{\text{KL}}(q_\sigma(x_T \mid x_0)\,\|\,p(x_T))$, the terminal term $\mathbb{E}_{q_\sigma}[-\log p_\theta^{(1)}(x_0 \mid x_1)] = \mathbb{E}\!\left[\frac{\|x_0 - \hat{x}_0^{(1)}\|_2^2}{2\sigma_1^2}\right] + \text{const}$, and for each $t \in \{2,\dots,T\}$:
+\begin{equation*}
+    \mathbb{E}_{q_\sigma}\!\left[D_{\text{KL}}\!\left(q_\sigma(x_{t-1} \mid x_t, x_0)\,\|\,q_\sigma(x_{t-1} \mid x_t, \hat{x}_0^{(t)})\right)\right] = \mathbb{E}_{q_\sigma}\!\left[\frac{c_t^2}{2\sigma_t^2}\left\|x_0 - \hat{x}_0^{(t)}\right\|_2^2\right],
+\end{equation*}
+where $c_t = \sqrt{\bar{\alpha}_{t-1}} - \sqrt{1 - \bar{\alpha}_{t-1} - \sigma_t^2}\,\frac{\sqrt{\bar{\alpha}_t}}{\sqrt{1 - \bar{\alpha}_t}}$ is the $x_0$-coefficient in~\eqref{eq:q_sigma_cond}. Substituting $x_t = \sqrt{\bar{\alpha}_t}\,x_0 + \sqrt{1 - \bar{\alpha}_t}\,\epsilon$ (valid by Lemma~1) gives $x_0 - \hat{x}_0^{(t)} = \frac{\sqrt{1 - \bar{\alpha}_t}}{\sqrt{\bar{\alpha}_t}}\big(\epsilon_\theta(x_t, t) - \epsilon\big)$, so
+\begin{equation*}
+    J_\sigma(\epsilon_\theta) = \sum_{t=1}^T \gamma_t\,\mathbb{E}_{x_0, \epsilon}\!\left[\left\|\epsilon - \epsilon_\theta\big(\sqrt{\bar{\alpha}_t}\,x_0 + \sqrt{1 - \bar{\alpha}_t}\,\epsilon,\, t\big)\right\|_2^2\right] + C = L_\gamma(\epsilon_\theta) + C,
+\end{equation*}
+with $\gamma_1 = \frac{1-\bar{\alpha}_1}{2\sigma_1^2 \bar{\alpha}_1} > 0$ and $\gamma_t = \frac{c_t^2(1-\bar{\alpha}_t)}{2\sigma_t^2 \bar{\alpha}_t} > 0$ for $t \ge 2$. Since $L_\gamma$ decouples across timesteps $t$ when parameters are not shared across $t$ (or in the high-capacity limit), each term is minimized pointwise by $\epsilon_\theta^*(x_t, t) = \mathbb{E}[\epsilon \mid x_t]$ regardless of $\gamma_t > 0$. Thus, a model trained via $\mathcal{L}_{\text{simple}} = \frac{1}{T}L_1$ requires no retraining for any $\sigma$, including the deterministic limit $\sigma \to 0$.
+\end{proof}
+
+\paragraph{Subsequence Acceleration ({\cite[Appendix~C.1]{song2020ddim}}).}
+To justify skipping timesteps at inference, let $\tau = (\tau_1, \dots, \tau_S) \subseteq \{1,\dots,T\}$ be any strictly increasing subsequence ending at $\tau_S = T$, with complement $\bar{\tau} = \{1,\dots,T\} \setminus \tau$. Factor the forward inference distribution as an $S$-step chain over $\tau$ plus independent marginals over $\bar{\tau}$:
+\begin{equation}
+    q_{\sigma,\tau}(x_{1:T} \mid x_0) = q_{\sigma,\tau}(x_{\tau_S} \mid x_0)\prod_{i=2}^{S} q_{\sigma,\tau}(x_{\tau_{i-1}} \mid x_{\tau_i}, x_0) \prod_{t \in \bar{\tau}} q_{\sigma,\tau}(x_t \mid x_0),
+\end{equation}
+where $q_{\sigma,\tau}(x_t \mid x_0) = \mathcal{N}(\sqrt{\bar{\alpha}_t}\,x_0, (1 - \bar{\alpha}_t)\mathbf{I})$ for $t \in \bar{\tau}$, and $q_{\sigma,\tau}(x_{\tau_{i-1}} \mid x_{\tau_i}, x_0)$ replaces $(t, t-1)$ with $(\tau_i, \tau_{i-1})$ in~\eqref{eq:q_sigma_cond}. By Lemma~1, all marginals over $\{1,\dots,T\}$ still equal $q(x_t \mid x_0)$. Pairing this with the generative factorization
+\begin{equation}
+    p_\theta(x_{0:T}) = \underbrace{p(x_{\tau_S})\, p_\theta^{(\tau_1)}(x_0 \mid x_{\tau_1})\prod_{i=2}^{S} p_\theta^{(\tau_i)}(x_{\tau_{i-1}} \mid x_{\tau_i})}_{\text{sampling chain of length } S} \;\times\; \underbrace{\prod_{t \in \bar{\tau}} p_\theta^{(t)}(x_0 \mid x_t)}_{\text{auxiliary ELBO factors}},
+\end{equation}
+Theorem~1 applies identically: $J_{\sigma,\tau}(\epsilon_\theta) = L_{\gamma'}(\epsilon_\theta) + C'$ for some $\gamma' \in \mathbb{R}_{>0}^T$. Crucially, ancestral generation only evaluates the $S$-step sub-chain $\tau_S \to \tau_{S-1} \to \dots \to \tau_1 \to x_0$, cutting network evaluations from $T = 1000$ to $S \in [20, 100]$ ($10\times$--$50\times$ speedup).
+
+\begin{proposition}[Continuous-Time ODE Equivalence, {\cite[Proposition~1]{song2020ddim}}]
+At $\eta = 0$ ($\sigma_t = 0$), defining the rescaled state $\bar{x}(t) := x(t)/\sqrt{\bar{\alpha}(t)}$ and noise scale $\sigma(t) := \sqrt{(1 - \bar{\alpha}(t))/\bar{\alpha}(t)}$ casts~\eqref{eq:ddim_step} into the forward Euler discretization
+\begin{equation}
+    \bar{x}(t - \Delta t) - \bar{x}(t) = \epsilon_\theta^{(t)}\!\left(\frac{\bar{x}(t)}{\sqrt{\sigma(t)^2 + 1}}\right)\big(\sigma(t - \Delta t) - \sigma(t)\big),
+\end{equation}
+which integrates the deterministic ordinary differential equation $d\bar{x}(t) = \epsilon_\theta^{(t)}\!\left(\bar{x}(t)/\sqrt{\sigma(t)^2 + 1}\right)d\sigma(t)$---mathematically equivalent to the Probability Flow ODE of the Variance-Exploding SDE~\cite{song2020score}.
+\end{proposition}
+Because deterministic ODE integration tracks smooth characteristic curves along $d\sigma(t)$ without injecting fresh stochastic variance at every step, coarse step sizes ($\Delta\tau = 10$ or $20$, i.e., $S = 100$ or $50$) incur minimal discretization error compared to skipping steps in stochastic DDPM.
+
+\subsection{ODE Inversion and Latent Interpolation}
+Setting $\eta = 0$ directly enables two deterministic diagnostic capabilities:
+\begin{enumerate}
+    \item \textbf{ODE Inversion and Reconstruction:} Encoding $x_0 \to x_{\tau_{S-1}}$ via $S - 1$ reversed deterministic DDIM steps:
+    \begin{equation}
+        x_{t_{\text{next}}} = \sqrt{\bar{\alpha}_{t_{\text{next}}}}\left(\frac{x_t}{\sqrt{\bar{\alpha}_t}} + \left(\sqrt{\frac{1 - \bar{\alpha}_{t_{\text{next}}}}{\bar{\alpha}_{t_{\text{next}}}}} - \sqrt{\frac{1 - \bar{\alpha}_t}{\bar{\alpha}_t}}\right)\epsilon_\theta(x_t, t)\right),
+    \end{equation}
+    and decoding $x_{\tau_{S-1}} \to \hat{x}_0$ with DDIM ($\eta = 0$) to measure reconstruction MSE on the $[0, 1]$ pixel scale.
+    \item \textbf{Spherical Linear Interpolation (SLERP):} Interpolating between initial noise tensors $v_0, v_1 \sim \mathcal{N}(0, \mathbf{I})$ along great circles on the hypersphere:
+    \begin{equation}
+        \begin{aligned}
+            \text{SLERP}(v_0, v_1; \alpha) &= \frac{\sin((1-\alpha)\theta)}{\sin\theta}\, v_0 + \frac{\sin(\alpha\theta)}{\sin\theta}\, v_1, \\
+            \cos\theta &= \frac{\langle v_0, v_1 \rangle}{\|v_0\|\,\|v_1\|},
+        \end{aligned}
+    \end{equation}
+    falling back to linear interpolation $(1-\alpha)v_0 + \alpha v_1$ when $\sin\theta \le 10^{-6}$.
+\end{enumerate}
+
+% -------------------- CHAPTER 3 --------------------
+\chapter{IMPLEMENTATION}
+
+\section{Codebase Architecture}
+The repository is organized cleanly around a single CLI entrypoint and modular components in \texttt{src/}:
+\begin{itemize}
+    \item \texttt{run.py}: Unified CLI orchestrating five stages (\texttt{prepare}, \texttt{train}, \texttt{eval}, \texttt{sample}, or \texttt{all}) with preset overrides, DDP support, and time-budgeted checkpointing.
+    \item \texttt{src/config.py}: Defines the frozen \texttt{Config} dataclass and 12 dataset/schedule presets (\texttt{PRESETS}).
+    \item \texttt{src/modules.py} \& \texttt{src/network.py}: Implements the PixelCNN++-style \texttt{UNet} backbone and residual/attention layers.
+    \item \texttt{src/diffusion.py}: Implements noise schedules, $\mathcal{L}_{\text{simple}}$, DDPM and DDIM samplers, SLERP grids/lines, DDIM ODE reconstruction, and VLB/Rate-Distortion evaluation.
+    \item \texttt{src/data.py}: Downloads, crops/resizes, and caches datasets into memory-mapped \texttt{.npy} files or JPEG directories.
+    \item \texttt{src/eval.py} \& \texttt{src/utils.py}: Handles distributed sampling, \texttt{torch-fidelity} FID/IS calculation, DDIM $(\eta, \text{steps})$ sweeps, atomic saves, and EMA maintenance.
+    \item \texttt{modal\_train.py} \& \texttt{tools/}: Automates cloud execution on Modal (\texttt{L4} default or \texttt{L40S}/\texttt{H100} via \texttt{DDPM\_GPU}, persistent volume), Kaggle kernel generation (\texttt{make\_kaggle\_kernel.py}), and figure plotting (\texttt{make\_figures.py}, \texttt{compare\_runs.py}).
+\end{itemize}
+
+\section{Data Preparation and Caching}
+Data preprocessing in \texttt{src/data.py} standardizes diverse image datasets into \texttt{uint8} arrays scaled to $[-1, 1]$ at runtime:
+\begin{itemize}
+    \item \textbf{MNIST \& Fashion-MNIST:} Loaded via \texttt{torchvision}; original $28 \times 28$ grayscale images are zero-padded to $32 \times 32$ ($C = 1$) without horizontal flipping (\texttt{hflip=False}). Both 60,000 train and 10,000 test images are cached.
+    \item \textbf{CIFAR-10:} Loaded via \texttt{torchvision} at native $32 \times 32 \times 3$ resolution (50,000 train, 10,000 test) with random horizontal flips (\texttt{hflip=True}).
+    \item \textbf{CelebA-64, CelebA-HQ, \& LSUN Bedroom:} Fetched from Hugging Face (\path{flwrlabs/celeba}, \path{korexyz/celeba-hq-256x256}, \path{pcuenq/lsun-bedrooms}) or local/Kaggle directories. For $178 \times 218$ CelebA images, the StyleGAN crop $(25, 57, 153, 185)$ is applied prior to Lanczos resizing (\texttt{hflip=True}); LSUN Bedroom uses center square cropping without horizontal flipping (\texttt{hflip=False}). Up to 5,000 test images are cached separately when available.
+    \item \textbf{Storage Optimization:} Datasets $\le 16\text{ GiB}$ are stored as memory-mapped \texttt{.npy} arrays (larger datasets fall back to quality-95 JPEGs). During training, \texttt{ArrayData} preloads \texttt{.npy} caches smaller than $4\text{ GB}$ directly into GPU VRAM to eliminate CPU-to-GPU transfer overhead.
+\end{itemize}
+
+\section{U-Net Architecture and Hyperparameter Presets}
+The \texttt{UNet} model follows the PixelCNN++ design adapted in DDPM:
+\begin{itemize}
+    \item \textbf{Timestep Conditioning:} Scalar timesteps $t$ are encoded via sinusoidal embeddings and projected through a 2-layer MLP (\texttt{Linear(ch, 4*ch)} $\to$ \texttt{SiLU} $\to$ \texttt{Linear(4*ch, 4*ch)}).
+    \item \textbf{Residual Block (\texttt{ResBlock}):} Applies \texttt{GroupNorm(32)} $\to$ \texttt{SiLU} $\to$ $3\times 3$ Conv $\to$ additive time embedding projection (\texttt{SiLU} $\to$ \texttt{Linear}) $\to$ \texttt{GroupNorm(32)} $\to$ \texttt{SiLU} $\to$ Dropout $\to$ zero-initialized $3\times 3$ Conv, added to a $1\times 1$ skip projection (or identity).
+    \item \textbf{Self-Attention (\texttt{Attention}):} Uses \texttt{GroupNorm(32)}, single-head (\texttt{num\_heads=1}) $1\times 1$ QKV projection, PyTorch's \texttt{F.scaled\_dot\_product\_attention}, and a zero-initialized output projection at spatial resolutions specified in \texttt{attn\_resolutions} (default $16 \times 16$) as well as in the bottleneck (\texttt{mid1}).
+    \item \textbf{Multi-Scale Encoder/Decoder:} Two \texttt{ResBlock} layers per resolution level in the encoder (three in the decoder). Stride-2 $3\times 3$ convolutions perform downsampling; nearest-neighbor $2\times$ interpolation followed by $3\times 3$ convolutions performs upsampling. Every encoder output (\texttt{conv\_in}, blocks, and downsamplers) is concatenated via skip connections to the decoder, ending in \texttt{GroupNorm(32)} $\to$ \texttt{SiLU} $\to$ zero-initialized $3\times 3$ output convolution.
+\end{itemize}
+
+Table~\ref{tab:presets} summarizes the $32\times 32$ and $64\times 64$ configuration presets defined in \path{src/config.py} (the $256\times 256$ presets \texttt{celeba\_hq} and \texttt{bedroom} have $113.67\text{M}$ parameters with \texttt{ch\_mults=(1,1,2,2,4,4)}, batch $64$, and $\text{lr}=2\times 10^{-5}$).
+
+\begin{table}[H]
+    \centering
+    \caption{Default configuration presets evaluated in Chapter~4 (\path{src/config.py}, $T = 1000$, $\beta \in [10^{-4}, 0.02]$ for linear).}
+    \label{tab:presets}
+    \footnotesize
+    \setlength{\tabcolsep}{3.5pt}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lccccccccc}
+        \toprule
+        \textbf{Preset} & \textbf{Res.} & \textbf{Params} & \textbf{Base} & \textbf{Ch. Mults} & \textbf{Drop.} & \textbf{Flip} & \textbf{Batch} & \textbf{LR} & \textbf{Spacing} \\
+        \midrule
+        \texttt{mnist} & $32^2\times 1$ & 8.95M & 64 & $(1,2,2,2)$ & 0.0 & False & 128 & $2\times 10^{-4}$ & linear \\
+        \texttt{fashion\_mnist} & $32^2\times 1$ & 8.95M & 64 & $(1,2,2,2)$ & 0.0 & False & 128 & $2\times 10^{-4}$ & linear \\
+        \texttt{cifar10} & $32^2\times 3$ & 35.75M & 128 & $(1,2,2,2)$ & 0.1 & True & 128 & $2\times 10^{-4}$ & quad \\
+        \texttt{cifar10\_cosine} & $32^2\times 3$ & 35.75M & 128 & $(1,2,2,2)$ & 0.1 & True & 128 & $2\times 10^{-4}$ & linear \\
+        \texttt{celeba64} (/ \texttt{\_cosine}) & $64^2\times 3$ & 78.70M & 128 & $(1,2,2,2,4)$ & 0.0 & True & 128 & $2\times 10^{-4}$ & linear \\
+        \texttt{bedroom64} (/ \texttt{\_cosine}) & $64^2\times 3$ & 71.44M & 128 & $(1,1,2,2,4)$ & 0.0 & False & 64 & $2\times 10^{-4}$ & linear \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
+
+\section{Training and Sampling Pipeline}
+Training in \texttt{run.py} uses fused Adam on CUDA with linear learning rate warmup (5,000 steps by default; 1,000 for MNIST/Fashion-MNIST) and gradient norm clipping at $1.0$. To maximize throughput on cloud GPUs, the loop supports:
+\begin{itemize}
+    \item \textbf{Mixed Precision \& Compilation:} Automatic \texttt{bfloat16} on Ampere/Ada+ GPUs (or \texttt{float16} with \texttt{GradScaler} on Turing/T4), alongside optional \texttt{torch.compile}.
+    \item \textbf{Distributed \& Memory Scaling:} Multi-GPU DDP with \texttt{net.no\_sync()} during gradient accumulation (\texttt{--micro-batch}).
+    \item \textbf{EMA Stabilization:} Exponential Moving Average weights updated via \texttt{torch.\_foreach\_lerp\_} with warm-up decay $\min\!\left(\text{ema\_decay},\, \frac{1 + \text{step}}{10 + \text{step}}\right)$, where $\text{ema\_decay} = 0.9999$.
+    \item \textbf{Fault-Tolerant Checkpointing:} Atomic writes (\texttt{.tmp} $\to$ \texttt{os.replace}) save \texttt{latest.pt} every 30 minutes and milestone EMA checkpoints every 25,000 steps, allowing seamless multi-session training within time limits (\texttt{--max-hours}).
+\end{itemize}
+
+For sampling, cosine runs use constant stride $\lfloor (T/\text{steps})\cdot i \rfloor$ and \texttt{clip\_denoised=True}, whereas linear DDIM runs default to \texttt{clip\_denoised=False} (supporting both \texttt{linear} and \texttt{quad} spacing, as well as $\eta \ge 0$ and $\eta = \text{`hat'}$).
+
+% -------------------- CHAPTER 4 --------------------
+\chapter{EXPERIMENT AND RESULT}
+
+\section{Experimental Setup and Evaluation Protocol}
+Experiments were executed across Kaggle T4$\times$2, Google Colab, and Modal L4/L40S GPUs. Note that in the completed CIFAR-10 runs (\texttt{cifar10} and \texttt{cifar10\_cosine}), batch size was scaled to $256$ on $1\times\text{L40S}$ with auto-scaled learning rate $\text{lr} = 2\times 10^{-4}\sqrt{256/128} \approx 2.83\times 10^{-4}$ for $100\text{k}$ steps ($25.6\text{M}$ image presentations, about one quarter of the DDPM paper's $800\text{k}\times 128 = 102.4\text{M}$). CelebA-64 and Bedroom-64 runs were trained for $200\text{k}$ steps (out of the $500\text{k}$-step preset ceiling).
+
+Using \texttt{src/eval.py}, EMA checkpoints are evaluated with the following protocol:
+\begin{itemize}
+    \item \textbf{Sample Quality:} FID (and Inception Score on CIFAR-10) computed via \texttt{torch-fidelity} using 50,000 generated samples for CIFAR-10, CelebA-64, and Bedroom-64 (10,000 samples for MNIST and Fashion-MNIST), evaluated against 50,000 training images (\texttt{seed=0}). For CelebA-64 and Bedroom-64, FID is additionally evaluated against a 5,000-image held-out test set (\texttt{test\_fid}). Intermediate milestones along the training curve use 10,000 generated samples for faster evaluation.
+    \item \textbf{Likelihood \& Rate-Distortion:} Exact VLB negative log-likelihood (bits/dim) and progressive Rate-Distortion RMSE (on $[0, 255]$ scale) evaluated over 256 held-out test images.
+    \item \textbf{Inversion Fidelity:} Reversed DDIM ODE reconstruction MSE (on $[0, 1]$ scale) evaluated over 512 held-out test images using 100 deterministic steps ($\eta = 0.0$).
+\end{itemize}
+
+\section{Quantitative Results}
+Table~\ref{tab:results} summarizes the final reported metrics stored in \path{reports/*/report/final/} together with final training loss and throughput from \path{reports/*/log.csv} across all eight completed runs, while Table~\ref{tab:fid_curves} tracks the 10k-sample FID trajectories across checkpoints.
+
+\begin{table}[H]
+    \centering
+    \caption{Quantitative evaluation results across all eight completed runs (DDIM, 100 steps, $\eta=0.0$). Note: \texttt{cifar10*} ran with batch 256 ($\text{lr}=2.83\times 10^{-4}$, L40S); raw MSE losses are not comparable across linear vs.\ cosine schedules.}
+    \label{tab:results}
+    \footnotesize
+    \setlength{\tabcolsep}{3.5pt}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lccccccccc}
+        \toprule
+        \textbf{Run} & \textbf{Step} & \textbf{Loss} & \textbf{it/s} & \textbf{Train FID} & \textbf{Test FID} & \textbf{IS} & \textbf{VLB (bpd)} & \textbf{Recon MSE} & \textbf{RD RMSE} \\
+        \midrule
+        \texttt{mnist} & 30k & 0.0157 & 6.15 & 2.3138 & --- & --- & --- & --- & --- \\
+        \texttt{fashion\_mnist} & 40k & 0.0253 & 9.51 & 3.0541 & --- & --- & --- & --- & --- \\
+        \texttt{cifar10} & 100k & 0.0285 & 6.42 & 8.3497 & --- & $8.415 \pm 0.068$ & --- & --- & --- \\
+        \texttt{cifar10\_cosine} & 100k & 0.0529 & 6.43 & \textbf{7.3345} & --- & $\mathbf{8.933 \pm 0.125}$ & --- & --- & --- \\
+        \texttt{celeba64} & 200k & 0.0183 & 3.50 & 6.9796 & \textbf{7.5116} & --- & 3.6437 & \textbf{0.000428} & 0.9717 \\
+        \texttt{celeba64\_cosine} & 200k & 0.0356 & 3.15 & \textbf{4.6101} & 7.7142 & --- & \textbf{3.5068} & 0.001699 & \textbf{0.6727} \\
+        \texttt{bedroom64} & 200k & 0.0221 & 3.49 & \textbf{5.3246} & \textbf{7.9401} & --- & 3.4684 & \textbf{0.000812} & 0.9083 \\
+        \texttt{bedroom64\_cosine} & 200k & 0.0409 & 3.08 & 9.3811 & 12.2524 & --- & \textbf{3.2162} & 0.002385 & \textbf{0.6150} \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
+
+\begin{table}[H]
+    \centering
+    \caption{FID convergence across training milestones (10k generated samples, DDIM 100 steps; final 50k values shown in parentheses). For \texttt{celeba64\_cosine} and \texttt{bedroom64\_cosine}, mid-run checkpoints were saved at 111.28k and 108.5k steps, respectively.}
+    \label{tab:fid_curves}
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lccccc}
+        \toprule
+        \textbf{Run} & \textbf{25k} & \textbf{50k / 75k} & \textbf{100k / 108.5k--125k} & \textbf{150k} & \textbf{200k (50k final)} \\
+        \midrule
+        \texttt{cifar10} & 15.06 & 11.34 (50k) / 10.47 (75k) & 10.24 (100k) & --- & --- (8.35) \\
+        \texttt{cifar10\_cosine} & 20.59 & 12.47 (50k) / 10.48 (75k) & 9.32 (100k) & --- & --- (7.33) \\
+        \texttt{celeba64} (Train / Test) & 84.41 / 91.66 & 15.24 / 19.35 (75k) & \textbf{6.52} / \textbf{7.86} (125k) & 7.45 / 8.17 & 7.83 / 8.28 (6.98 / 7.51) \\
+        \texttt{celeba64\_cosine} (Train / Test) & 68.61 / 75.79 & 32.65 / 38.66 (75k) & 16.85 / 22.14 (111.3k) & 8.03 / 11.99 & \textbf{5.56} / 8.54 (4.61 / 7.71) \\
+        \texttt{bedroom64} (Train / Test) & 112.09 / 115.68 & 35.27 / 38.27 (75k) & 8.62 / 11.20 (125k) & 7.24 / 9.77 & \textbf{6.41} / \textbf{8.92} (5.32 / 7.94) \\
+        \texttt{bedroom64\_cosine} (Train / Test) & 74.20 / 77.60 & 46.43 / 49.70 (75k) & 34.86 / 38.03 (108.5k) & 20.45 / 23.43 & 10.62 / 13.42 (9.38 / 12.25) \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.52\textwidth]{figures/mnist_loss.png}
+    \hfill
+    \includegraphics[width=0.45\textwidth]{figures/fashion_mnist_fid_curve.png}
+    \caption{Baseline grayscale convergence trajectories: MNIST training MSE loss curve up to 30k steps (left, final loss $0.0157$) and Fashion-MNIST 10k-sample DDIM-100 FID curve from 25k to 40k steps (right, $3.45 \to 3.05$).}
+    \label{fig:mnist_fmnist_curves}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.72\textwidth]{figures/cifar10_compare.png}
+    \caption{FID convergence comparison between linear and cosine schedules on CIFAR-10 (up to 100k steps).}
+    \label{fig:cifar10_compare}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.48\textwidth]{figures/celeba64_compare.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/bedroom64_compare.png}
+    \caption{FID convergence comparison (10k curve and 50k final star) on CelebA-64 (left) and LSUN Bedroom-64 (right).}
+    \label{fig:64_compare}
+\end{figure}
+
+\section{Linear vs. Cosine Schedule Analysis}
+Comparing the linear and cosine noise schedules across Table~\ref{tab:results}, Table~\ref{tab:fid_curves}, and Figures~\ref{fig:cifar10_compare}--\ref{fig:rd_compare} highlights several consistent mechanisms:
+\begin{itemize}
+    \item \textbf{Early vs.\ Late Convergence Dynamics:} Across all three multi-schedule benchmarks, the cosine schedule starts more slowly in perceptual FID during intermediate steps---for instance, at 50k steps on CIFAR-10 ($12.47$ vs.\ $11.34$) and at 75k steps on CelebA-64 ($32.65$ vs.\ $15.24$) and Bedroom-64 ($46.43$ vs.\ $35.27$). Because cosine preserves higher $\text{SNR}(t)$ over small and moderate $t$, more training capacity is devoted to high-frequency detail refinement rather than coarse layout at high noise. Once global structure stabilizes, cosine overtakes linear on CIFAR-10 at 100k steps (Train FID $7.33$ vs.\ $8.35$, IS $8.93$ vs.\ $8.42$) and on CelebA-64 Train FID at 200k steps ($4.61$ vs.\ $6.98$). On the structurally diverse Bedroom-64 dataset, linear already stabilizes near $6.41$ (10k) by 200k steps, whereas cosine is still descending steeply ($46.43 \to 34.86 \to 20.45 \to 10.62$) and has not yet caught up within the 200k-step budget.
+    \item \textbf{Loss Magnitude vs.\ Sample Quality:} Final training losses are roughly twice as high for cosine ($0.0529$ on CIFAR-10, $0.0356$ on CelebA-64, $0.0409$ on Bedroom-64) as for linear ($0.0285$, $0.0183$, $0.0221$). Because $\mathcal{L}_{\text{simple}}$ weights all $t$ uniformly and cosine spends fewer steps in trivial near-zero-signal regimes, raw MSE losses are schedule-dependent and cannot be compared directly across schedules.
+    \item \textbf{Likelihood, Rate-Distortion, and Perceptual Quality Trade-off:} On both $64\times 64$ datasets, cosine consistently lowers total VLB negative log-likelihood ($3.5068$ vs.\ $3.6437$ bpd on CelebA-64; $3.2162$ vs.\ $3.4684$ bpd on Bedroom-64) and final distortion RMSE ($0.673$ vs.\ $0.972$ on CelebA-64; $0.615$ vs.\ $0.908$ on Bedroom-64). Figure~\ref{fig:rd_compare} shows why: on CelebA-64, cumulative rate up to $k=1000$ (excluding $L_0$) is $1.5390$ bpd for linear versus $1.9543$ bpd for cosine, meaning cosine spends slightly more rate across intermediate denoising steps to achieve much lower residual error, dramatically reducing the terminal discretized $L_0$ term ($\approx 1.55$ vs.\ $2.10$ bpd). However, on Bedroom-64 at 200k steps, superior VLB likelihood does not translate to lower FID ($9.38$ vs.\ $5.32$), confirming that bits/dim is dominated by imperceptible local pixel statistics whereas FID emphasizes global semantic coherence.
+    \item \textbf{DDIM ODE Reconstruction Fidelity:} Linear achieves nearly four times lower reconstruction MSE on CelebA-64 ($0.000428$ vs.\ $0.001699$, $\approx 3.97\times$) and nearly three times lower MSE on Bedroom-64 ($0.000812$ vs.\ $0.002385$, $\approx 2.94\times$). This gap stems both from smoother high-noise trajectories and from our implementation detail in \texttt{src/diffusion.py}: forward ODE inversion integrates unclipped $\epsilon_\theta$, whereas cosine reverse decoding automatically enables \texttt{clip\_denoised=True}, breaking exact ODE reversibility near extreme pixel values.
+    \item \textbf{Sample-Count Bias and Train--Test FID Gap:} Because finite-sample Fr\'echet distance exhibits positive bias, 10k-sample FID is systematically higher than 50k-sample FID at the same checkpoint (e.g., CIFAR-10 $10.24$ vs.\ $8.35$; CelebA-64 $7.83$ vs.\ $6.98$; Bedroom-64 $6.41$ vs.\ $5.32$), underscoring that comparisons must match sample count. Additionally, on CelebA-64 at 200k steps, linear exhibits a small Train--Test FID gap ($6.98$ vs.\ $7.51$), whereas cosine attains a much lower Train FID ($4.61$) while Test FID remains at $7.71$, reflecting tighter fitting to the training distribution alongside higher variance of the 5,000-image test reference set.
+    \item \textbf{Sampling Wall-Clock Cost:} Generating 50,000 samples with 100-step DDIM takes $10{,}300$--$11{,}823\text{ s}$ ($\approx 2.9$--$3.3$ hours) at $64\times 64$ resolution in our evaluation runs, highlighting the remaining inference bottleneck of iterative pixel-space diffusion relative to single-step generators.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/celeba64_rate_distortion.png} \\[0.4cm]
+    \includegraphics[width=0.92\textwidth]{figures/celeba64_cosine_rate_distortion.png}
+    \caption{Rate-Distortion curves on CelebA-64 at 200k steps: linear schedule (top, VLB $3.6437$ bpd, final RMSE $0.9717$) vs.\ cosine schedule (bottom, VLB $3.5068$ bpd, final RMSE $0.6727$).}
+    \label{fig:rd_compare}
+\end{figure}
+
+\section{Baseline 32\texorpdfstring{$\times$}{x}32 Benchmarks and DDPM vs.\ DDIM Verification}
+To evaluate across all scales rather than focusing only on $64 \times 64$ runs, we examine the three $32 \times 32$ benchmarks alongside empirical verification of DDIM's theoretical speedup from Chapter~2:
+\begin{itemize}
+    \item \textbf{MNIST \& Fashion-MNIST Convergence:} Using a compact $8.95\text{M}$-parameter U-Net (\texttt{ch=64}), MNIST training loss drops rapidly and stabilizes near $0.0157$ by 30k steps (Figure~\ref{fig:mnist_fmnist_curves}, left), reaching FID $2.3138$. Fashion-MNIST exhibits monotonic FID improvement from $3.4482$ at 25k steps to $3.0541$ at 40k steps (Figure~\ref{fig:mnist_fmnist_curves}, right). Because \texttt{torch-fidelity} extracts Inception-v3 features pretrained on RGB ImageNet-1k (replicated across 3 channels for grayscale inputs), absolute grayscale FID values are most meaningful for tracking within-dataset convergence rather than cross-domain comparisons with natural RGB images.
+    \item \textbf{CIFAR-10 FID \& Inception Score Dynamics:} Across 25k, 50k, 75k, and 100k checkpoints (10k-sample DDIM-100), Inception Score rises steadily for \texttt{cifar10} ($7.73 \to 8.10 \to 8.25 \to 8.37$, reaching $8.415 \pm 0.068$ on 50k samples) and consistently leads on \texttt{cifar10\_cosine} ($8.18 \to 8.63 \to 8.85 \to 8.76$, reaching $8.933 \pm 0.125$ on 50k samples). Although cosine exhibits higher 25k FID ($20.59$ vs.\ $15.06$), its higher local-detail $\text{SNR}(t)$ enables both superior Inception Score and lower final 50k FID ($7.3345$ vs.\ $8.3497$).
+    \item \textbf{1000-Step DDPM vs.\ 100-Step DDIM Empirical Parity:} Figures~\ref{fig:ddpm_vs_ddim_grids} and~\ref{fig:ddpm_vs_ddim_seq} compare 1000-step ancestral DDPM ($\sigma_t = \sqrt{\beta_t}$) against 100-step deterministic DDIM ($\eta = 0.0$) evaluated on the \emph{exact same} 100k CIFAR-10 and 40k Fashion-MNIST checkpoints. Both visually confirm Theorem~1 and Appendix~C.1~\cite{song2020ddim}: without any retraining, 100-step DDIM preserves object boundaries, global lighting, and class diversity on par with 1000-step DDPM at $10\times$ fewer network evaluations. Figure~\ref{fig:ddpm_vs_ddim_seq} also illustrates Proposition~1 in pixel space: DDPM injects stochastic Gaussian perturbations $z_t$ until late reverse timesteps, whereas deterministic DDIM follows smooth Probability Flow ODE characteristics so color and silhouette solidify monotonically along $d\sigma(t)$.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.48\textwidth]{figures/grid_cifar10_100000_ddpm.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/grid_cifar10_100000_ddim.png} \\[0.35cm]
+    \includegraphics[width=0.48\textwidth]{figures/grid_fashion_mnist_40000_ddpm.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/grid_fashion_mnist_40000_ddim.png}
+    \caption{Empirical verification of zero-retraining DDIM speedup using identical checkpoints: 1000-step stochastic DDPM (left column) vs.\ 100-step deterministic DDIM (right column) on CIFAR-10 linear at 100k steps (top row) and Fashion-MNIST at 40k steps (bottom row).}
+    \label{fig:ddpm_vs_ddim_grids}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.48\textwidth]{figures/sequence_cifar10_100000_ddpm.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/sequence_cifar10_100000_ddim.png}
+    \caption{Reverse denoising trajectories ($x_T \to x_0$) from the 100k CIFAR-10 checkpoint: 1000-step stochastic DDPM (left) vs.\ 100-step deterministic Probability Flow ODE / DDIM at $\eta = 0.0$ (right).}
+    \label{fig:ddpm_vs_ddim_seq}
+\end{figure}
+
+\section{Qualitative Samples and Latent Interpolation}
+Figures~\ref{fig:grids_32}--\ref{fig:slerp} illustrate qualitative DDIM ($\eta = 0.0$, 100 steps) generations across all five datasets. Across handwritten digits (MNIST), apparel silhouettes (Fashion-MNIST), diverse 10-class natural thumbnails (CIFAR-10 linear and cosine), human faces (CelebA-64), and indoor scenes (Bedroom-64), the models synthesize sharp, diverse samples. Comparing the progressive trajectories on MNIST and CelebA-64 (Figure~\ref{fig:sequence}) demonstrates the same coarse-to-fine hierarchy across resolutions: global stroke topology or facial layout emerges first from isotropic noise before fine edges, hair, and lighting textures converge. Furthermore, 2D SLERP grids in the initial Gaussian noise space $x_T$ (Figure~\ref{fig:slerp}) demonstrate smooth semantic transitions across facial attributes and bedroom layouts without abrupt artifacts.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.31\textwidth]{figures/grid_mnist_30000_ddim.png}
+    \hfill
+    \includegraphics[width=0.31\textwidth]{figures/grid_fashion_mnist_40000_ddim.png}
+    \hfill
+    \includegraphics[width=0.31\textwidth]{figures/grid_cifar10_cosine_100000_ddim.png}
+    \caption{Generated $32 \times 32$ sample grids (DDIM, 100 steps): MNIST at 30k steps (left), Fashion-MNIST at 40k steps (center), and CIFAR-10 cosine at 100k steps (right).}
+    \label{fig:grids_32}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.48\textwidth]{figures/grid_celeba64_200000_ddim.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/grid_bedroom64_200000_ddim.png}
+    \caption{Generated $64 \times 64$ sample grids at 200k steps (DDIM, 100 steps): CelebA-64 (left) and LSUN Bedroom-64 (right).}
+    \label{fig:grids}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.42\textwidth]{figures/sequence_mnist_30000_ddim.png}
+    \hfill
+    \includegraphics[width=0.54\textwidth]{figures/sequence_celeba64_200000_ddim.png}
+    \caption{Progressive 100-step DDIM denoising trajectories ($x_T \to x_0$) across resolutions: MNIST at 30k steps (left) and CelebA-64 at 200k steps (right).}
+    \label{fig:sequence}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.48\textwidth]{figures/slerp_grid_celeba64_200000.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/slerp_grid_bedroom64_200000.png}
+    \caption{2D SLERP latent interpolation grids decoded deterministically with DDIM ($\eta = 0.0$) at 200k steps: CelebA-64 (left) and LSUN Bedroom-64 (right).}
+    \label{fig:slerp}
+\end{figure}
+
+% -------------------- CHAPTER 5 --------------------
+\chapter{CONCLUSION}
+
+\section{Conclusion}
+In this project, our team successfully designed, implemented, and evaluated a complete DDPM and DDIM image generation pipeline in PyTorch. Moving beyond an initial MNIST prototype, the unified framework supports automated dataset caching, a PixelCNN++-style U-Net with self-attention, linear and cosine noise schedules, distributed mixed-precision training, and rigorous quantitative evaluation.
+
+Experimental results across five datasets confirm that DDPM/DDIM reliably generates sharp samples on grayscale digits (MNIST FID $2.31$, Fashion-MNIST FID $3.05$), natural objects (CIFAR-10 cosine FID $7.33$, IS $8.93$), human faces (CelebA-64 cosine Train FID $4.61$), and indoor scenes (Bedroom-64 linear Train FID $5.32$). Our direct comparison between linear and cosine schedules highlights that while cosine scheduling consistently improves VLB likelihood and rate-distortion RMSE, linear scheduling converges faster in early training and retains stronger perceptual FID and ODE reconstruction fidelity on structurally complex scenes such as LSUN Bedroom-64 within a 200k-step budget.
+
+\section{Future Work}
+In future iterations of this work, the project can be extended in several directions:
+\begin{itemize}
+    \item \textbf{Full Training Budgets \& High-Resolution Scaling:} Extend CIFAR-10, CelebA-64, and Bedroom-64 runs from 100k--200k steps to the full 500k--800k/2.4M-step schedules, and execute the $256 \times 256$ presets (\texttt{celeba\_hq}, \texttt{bedroom}).
+    \item \textbf{Memorization \& Diversity Diagnostics:} Complement FID with Precision/Recall (or Density/Coverage) and nearest-neighbor $L_2$ / feature memorization checks to verify generalization beyond training-set recall.
+    \item \textbf{Fair GAN Baselines:} Benchmark against capacity- and data-matched GAN baselines (e.g., SNGAN-ResNet or StyleGAN2-lite on CelebA-64 and Bedroom-64 under identical preprocessing and \texttt{torch-fidelity} evaluation) to directly compare generation quality against single-step inference speed.
+    \item \textbf{Learned Reverse Variances \& Conditional Generation:} Parameterize $\Sigma_\theta(x_t, t)$ as in Improved DDPM to jointly optimize VLB likelihood and FID, and incorporate class conditioning or Classifier-Free Guidance (CFG) in pixel or latent space.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{ho2020ddpm}
+J.~Ho, A.~Jain, and P.~Abbeel,
+``Denoising Diffusion Probabilistic Models,''
+in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2020.
+
+\bibitem{song2020ddim}
+J.~Song, C.~Meng, and S.~Ermon,
+``Denoising Diffusion Implicit Models,''
+in \textit{International Conference on Learning Representations (ICLR)}, 2021.
+
+\bibitem{nichol2021improved}
+A.~Q.~Nichol and P.~Dhariwal,
+``Improved Denoising Diffusion Probabilistic Models,''
+in \textit{International Conference on Machine Learning (ICML)}, 2021.
+
+\bibitem{song2020score}
+Y.~Song, J.~Sohl-Dickstein, D.~P.~Kingma, A.~Kumar, S.~Ermon, and B.~Poole,
+``Score-Based Generative Modeling through Stochastic Differential Equations,''
+in \textit{International Conference on Learning Representations (ICLR)}, 2021.
+\end{thebibliography}
+
+\end{document}

@@ -22,6 +22,7 @@ from src.config import PRESETS, get_config
 from src.data import ArrayData, prepare
 from src.diffusion import Diffusion
 from src.eval import evaluate_checkpoint, generate_samples
+from src.gan import build_gan, gan_d_loss, gan_d_loss_part, gan_g_loss, sample_gan
 from src.network import UNet
 from src.utils import (
     cleanup_distributed,
@@ -84,13 +85,15 @@ def parse_args():
     p.add_argument('--schedule', choices=['linear', 'cosine'], help='noise schedule override')
     p.add_argument('--name', help='optional run folder name override')
     p.add_argument('--lr', type=float)
+    p.add_argument('--d-lr', type=float, help='discriminator learning rate override (GAN)')
+    p.add_argument('--n-dis', type=int, help='discriminator updates per generator step (GAN)')
     p.add_argument('--max-images', type=int)
     p.add_argument('--compile', action='store_true')
 
     # Logging & checkpoint cadence
     p.add_argument('--log-every', type=int, default=200)
     p.add_argument('--sample-every', type=int, default=5000)
-    p.add_argument('--save-minutes', type=float, default=30)
+    p.add_argument('--save-minutes', type=float, default=15)
     p.add_argument('--milestone-every', type=int, default=25000)
 
     # Evaluation & sampling overrides (defaults come from paper preset)
@@ -98,12 +101,16 @@ def parse_args():
     p.add_argument('--num', type=int, help='generated samples for FID/IS (default: cfg.fid_num=50000)')
     p.add_argument('--num-real', type=int, default=50000)
     p.add_argument('--eval-batch', type=int, help='batch size during sampling/eval')
-    p.add_argument('--sampler', default='ddim', choices=['ddim', 'ddpm'])
+    p.add_argument('--sampler', default='ddim', choices=['ddim', 'ddpm', 'gan'])
     p.add_argument('--steps', type=int, help='DDIM sampling steps (default: cfg.ddim_steps)')
     p.add_argument('--eta', help="DDIM eta float or 'hat' (default: cfg.ddim_eta)")
     p.add_argument('--spacing', choices=['linear', 'quad', 'uniform'], help='DDIM tau spacing')
     p.add_argument('--nll-num', type=int, default=256, help='test images for VLB bits/dim (0=skip)')
     p.add_argument('--recon-num', type=int, default=512, help='test images for DDIM recon MSE (0=skip)')
+    p.add_argument('--mem-num', type=int, default=5000, help='samples for L2 NN memorization (0=skip)')
+    p.add_argument('--no-prc', action='store_true', help='skip Precision/Recall in torch-fidelity')
+    p.add_argument('--no-kid', action='store_true', help='skip KID in torch-fidelity')
+    p.add_argument('--no-mode-metrics', action='store_true', help='skip Inception Density/Coverage & K-mode metrics')
     p.add_argument('--ddim-sweep', action='store_true', help='run DDIM (eta, S) comparison table')
     p.add_argument('--sweep-only', action='store_true', help='run only the DDIM sweep without main eval')
     p.add_argument('--sweep-num', type=int, default=10000)
@@ -122,13 +129,28 @@ def train_stage(args, cfg, rank, world, device):
         if main_proc:
             print(msg, flush=True)
 
+    is_ddpm = (cfg.model_type == 'ddpm')
     torch.manual_seed(cfg.seed)
-    model = UNet(cfg).to(device)
+    if is_ddpm:
+        model = UNet(cfg).to(device)
+        disc = None
+        d_lr = cfg.lr
+    else:
+        model, disc = build_gan(cfg)
+        model, disc = model.to(device), disc.to(device)
+        d_lr = cfg.d_lr if cfg.d_lr > 0 else cfg.lr
+
     ema = copy.deepcopy(model).eval().requires_grad_(False)
-    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr, fused=device.type == 'cuda')
+    betas = (cfg.beta1, cfg.beta2)
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr, betas=betas, fused=device.type == 'cuda')
+    opt_d = (
+        torch.optim.Adam(disc.parameters(), lr=d_lr, betas=betas, fused=device.type == 'cuda')
+        if disc is not None else None
+    )
     bf16 = device.type == 'cuda' and torch.cuda.get_device_capability()[0] >= 8
     amp_dtype = torch.bfloat16 if bf16 else torch.float16
     scaler = torch.amp.GradScaler('cuda', enabled=device.type == 'cuda' and not bf16)
+    scaler_d = torch.amp.GradScaler('cuda', enabled=device.type == 'cuda' and not bf16) if disc is not None else None
 
     start_step = 0
     resume = find_checkpoint(cfg.name, args.out) if args.resume == 'auto' else (
@@ -151,6 +173,13 @@ def train_stage(args, cfg, rank, world, device):
         optimizer.load_state_dict(ckpt['optimizer'])
         if ckpt.get('scaler') and scaler.is_enabled():
             scaler.load_state_dict(ckpt['scaler'])
+        if disc is not None:
+            disc.load_state_dict(ckpt['disc'])
+            for group in ckpt['opt_d']['param_groups']:
+                group['fused'] = device.type == 'cuda'
+            opt_d.load_state_dict(ckpt['opt_d'])
+            if ckpt.get('scaler_d') and scaler_d.is_enabled():
+                scaler_d.load_state_dict(ckpt['scaler_d'])
         start_step = ckpt['step']
         log(f'[*] resumed {resume} at step {start_step}')
         if main_proc:
@@ -167,10 +196,16 @@ def train_stage(args, cfg, rank, world, device):
         log(f'[*] already reached {start_step}/{cfg.total_steps} steps; skipping training')
         return resume or os.path.join(run_dir, 'latest.pt')
 
-    net = DDP(model, device_ids=[device.index] if device.type == 'cuda' else None) if world > 1 else model
-    if args.compile:
-        net = torch.compile(net)
-    diffusion = Diffusion(cfg, device)
+    # Compile inner modules before DDP so Dynamo never traces DDP's C++ buffer broadcasts.
+    model_run = torch.compile(model) if args.compile else model
+    disc_run = (torch.compile(disc) if args.compile else disc) if disc is not None else None
+    if world > 1:
+        dev_ids = [device.index] if device.type == 'cuda' else None
+        net = DDP(model_run, device_ids=dev_ids, broadcast_buffers=is_ddpm)
+        net_d = DDP(disc_run, device_ids=dev_ids, broadcast_buffers=False) if disc_run is not None else None
+    else:
+        net, net_d = model_run, disc_run
+    diffusion = Diffusion(cfg, device) if is_ddpm else None
     assert cfg.batch_size % world == 0, 'batch_size must be divisible by the number of GPUs'
     per_gpu = cfg.batch_size // world
     auto_cap = 16 if cfg.image_size >= 256 else per_gpu
@@ -187,17 +222,26 @@ def train_stage(args, cfg, rank, world, device):
     torch.manual_seed(seed)
     data = ArrayData(cfg, micro_batch, device, seed, args.cache_dir, split='train')
     n_params = sum(p.numel() for p in model.parameters())
-    log(f'[*] {cfg.name}: {n_params / 1e6:.2f}M params | {len(data)} images | '
+    d_params = sum(p.numel() for p in disc.parameters()) if disc is not None else 0
+    param_desc = f'{n_params / 1e6:.2f}M params' if is_ddpm else (
+        f'G={n_params / 1e6:.2f}M, D={d_params / 1e6:.2f}M (n_dis={cfg.n_dis})'
+    )
+    log(f'[*] {cfg.name} ({cfg.model_type}): {param_desc} | {len(data)} images | '
         f'{world} x {device.type} | batch {cfg.batch_size} '
         f'(micro {micro_batch} x accum {accum}) | target {cfg.total_steps} steps')
 
     def save(step, milestone=False):
         if not main_proc:
             return
-        save_atomic({
+        state = {
             'step': step, 'config': cfg.to_dict(), 'model': model.state_dict(),
             'ema': ema.state_dict(), 'optimizer': optimizer.state_dict(), 'scaler': scaler.state_dict(),
-        }, os.path.join(run_dir, 'latest.pt'))
+        }
+        if disc is not None:
+            state.update({
+                'disc': disc.state_dict(), 'opt_d': opt_d.state_dict(), 'scaler_d': scaler_d.state_dict(),
+            })
+        save_atomic(state, os.path.join(run_dir, 'latest.pt'))
         if milestone:
             save_atomic({'step': step, 'config': cfg.to_dict(), 'ema': ema.state_dict()},
                         os.path.join(run_dir, f'ema_{step:07d}.pt'))
@@ -208,46 +252,124 @@ def train_stage(args, cfg, rank, world, device):
         gen = torch.Generator().manual_seed(0)
         n_grid = 16 if cfg.image_size >= 256 else 64
         nrow = 4 if cfg.image_size >= 256 else 8
-        images = diffusion.sample(
-            ema, (n_grid, cfg.channels, cfg.image_size, cfg.image_size),
-            sampler='ddim', steps=50, eta=0.0, spacing=cfg.ddim_spacing, generator=gen,
-        )
+        if is_ddpm:
+            images = diffusion.sample(
+                ema, (n_grid, cfg.channels, cfg.image_size, cfg.image_size),
+                sampler='ddim', steps=50, eta=0.0, spacing=cfg.ddim_spacing, generator=gen,
+            )
+        else:
+            images = sample_gan(ema, n_grid, cfg.z_dim, device, rng=gen)
         save_grid(images, os.path.join(run_dir, 'samples', f'step_{step:07d}.png'), nrow=nrow)
 
     log_path = os.path.join(run_dir, 'log.csv')
     if main_proc and not os.path.exists(log_path):
+        header = ['step', 'loss', 'steps_per_sec'] if is_ddpm else [
+            'step', 'loss_g', 'loss_d', 'images_seen', 'steps_per_sec'
+        ]
         with open(log_path, 'w', newline='') as f:
-            csv.writer(f).writerow(['step', 'loss', 'steps_per_sec'])
+            csv.writer(f).writerow(header)
 
     start = last_log = last_save = time.time()
     last_log_step = step = start_step
     loss_sum = torch.zeros((), device=device)
+    loss_d_sum = torch.zeros((), device=device)
     stop = torch.zeros((), device=device)
     max_hours = args.max_hours if args.max_hours > 0 else float('inf')
     model.train()
+    if disc is not None:
+        disc.train()
 
     while step < cfg.total_steps:
-        lr = cfg.lr * min(1.0, (step + 1) / cfg.warmup_steps)
+        lr_scale = min(1.0, (step + 1) / cfg.warmup_steps) if cfg.warmup_steps > 0 else 1.0
         for group in optimizer.param_groups:
-            group['lr'] = lr
+            group['lr'] = cfg.lr * lr_scale
+        if opt_d is not None:
+            for group in opt_d.param_groups:
+                group['lr'] = d_lr * lr_scale
 
-        optimizer.zero_grad(set_to_none=True)
-        step_loss = torch.zeros((), device=device)
-        for acc_i in range(accum):
-            x = data.next()
-            sync_ctx = net.no_sync() if (world > 1 and acc_i < accum - 1) else nullcontext()
-            with sync_ctx:
-                with torch.autocast(device.type, dtype=amp_dtype, enabled=device.type == 'cuda'):
-                    loss = diffusion.loss(net, x) / accum
-                scaler.scale(loss).backward()
-            step_loss += loss.detach()
-        scaler.unscale_(optimizer)
-        torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
-        scaler.step(optimizer)
-        scaler.update()
+        if is_ddpm:
+            optimizer.zero_grad(set_to_none=True)
+            step_loss = torch.zeros((), device=device)
+            for acc_i in range(accum):
+                x = data.next()
+                sync_ctx = net.no_sync() if (world > 1 and acc_i < accum - 1) else nullcontext()
+                with sync_ctx:
+                    with torch.autocast(device.type, dtype=amp_dtype, enabled=device.type == 'cuda'):
+                        loss = diffusion.loss(net, x) / accum
+                    scaler.scale(loss).backward()
+                step_loss += loss.detach()
+            scaler.unscale_(optimizer)
+            if cfg.grad_clip > 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+            scaler.step(optimizer)
+            scaler.update()
+            loss_sum += step_loss
+        else:
+            step_d_loss = torch.zeros((), device=device)
+            for _ in range(cfg.n_dis):
+                opt_d.zero_grad(set_to_none=True)
+                d_accum = torch.zeros((), device=device)
+                for acc_i in range(accum):
+                    x_real = data.next()
+                    z = torch.randn(x_real.shape[0], cfg.z_dim, device=device)
+                    sync_ctx = net_d.no_sync() if (world > 1 and acc_i < accum - 1) else nullcontext()
+                    with torch.no_grad(), torch.autocast(device.type, dtype=amp_dtype, enabled=device.type == 'cuda'):
+                        x_fake = model_run(z)
+                    if cfg.model_type == 'sngan':
+                        # Single concatenated forward avoids double in-place spectral_norm updates per backward.
+                        with sync_ctx:
+                            with torch.autocast(device.type, dtype=amp_dtype, enabled=device.type == 'cuda'):
+                                d_real, d_fake = net_d(torch.cat([x_real, x_fake.detach()], dim=0)).chunk(2)
+                                loss_d = gan_d_loss(cfg.model_type, d_real, d_fake) / accum
+                            scaler_d.scale(loss_d).backward()
+                        d_accum += loss_d.detach()
+                    else:
+                        # DCGAN: keep real & fake BatchNorm statistics separate across independent backward passes.
+                        with (net_d.no_sync() if world > 1 else nullcontext()):
+                            with torch.autocast(device.type, dtype=amp_dtype, enabled=device.type == 'cuda'):
+                                loss_r = gan_d_loss_part(cfg.model_type, net_d(x_real), True) / accum
+                            scaler_d.scale(loss_r).backward()
+                        with sync_ctx:
+                            with torch.autocast(device.type, dtype=amp_dtype, enabled=device.type == 'cuda'):
+                                loss_f = gan_d_loss_part(cfg.model_type, net_d(x_fake.detach()), False) / accum
+                            scaler_d.scale(loss_f).backward()
+                        d_accum += loss_r.detach() + loss_f.detach()
+                scaler_d.unscale_(opt_d)
+                if cfg.grad_clip > 0:
+                    torch.nn.utils.clip_grad_norm_(disc.parameters(), cfg.grad_clip)
+                scaler_d.step(opt_d)
+                scaler_d.update()
+                step_d_loss += d_accum
+            step_d_loss = step_d_loss / cfg.n_dis
+
+            if cfg.model_type == 'sngan':
+                disc.eval()
+            for p in disc.parameters():
+                p.requires_grad_(False)
+            optimizer.zero_grad(set_to_none=True)
+            step_g_loss = torch.zeros((), device=device)
+            for acc_i in range(accum):
+                z = torch.randn(micro_batch, cfg.z_dim, device=device)
+                sync_ctx = net.no_sync() if (world > 1 and acc_i < accum - 1) else nullcontext()
+                with sync_ctx:
+                    with torch.autocast(device.type, dtype=amp_dtype, enabled=device.type == 'cuda'):
+                        loss_g = gan_g_loss(cfg.model_type, disc_run(net(z))) / accum
+                    scaler.scale(loss_g).backward()
+                step_g_loss += loss_g.detach()
+            for p in disc.parameters():
+                p.requires_grad_(True)
+            if cfg.model_type == 'sngan':
+                disc.train()
+            scaler.unscale_(optimizer)
+            if cfg.grad_clip > 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+            scaler.step(optimizer)
+            scaler.update()
+            loss_sum += step_g_loss
+            loss_d_sum += step_d_loss
+
         step += 1
         update_ema(ema, model, min(cfg.ema_decay, (1 + step) / (10 + step)))
-        loss_sum += step_loss
 
         if step % args.log_every == 0 or step == cfg.total_steps:
             now = time.time()
@@ -258,13 +380,25 @@ def train_stage(args, cfg, rank, world, device):
             eta_info = '' if max_hours == float('inf') else (
                 f' | est step {min(cfg.total_steps, step + int((max_hours - hours) * 3600 * speed))}'
             )
-            log(f'step {step} | loss {mean_loss:.4f} | {speed:.2f} it/s '
-                f'({speed * cfg.batch_size:.0f} img/s) | {hours:.2f}h{eta_info}')
-            if main_proc:
-                with open(log_path, 'a', newline='') as f:
-                    csv.writer(f).writerow([step, f'{mean_loss:.6f}', f'{speed:.3f}'])
-            if not torch.isfinite(torch.tensor(mean_loss)):
-                raise RuntimeError(f'loss is {mean_loss} at step {step}; aborting without overwrite')
+            if is_ddpm:
+                log(f'step {step} | loss {mean_loss:.4f} | {speed:.2f} it/s '
+                    f'({speed * cfg.batch_size:.0f} img/s) | {hours:.2f}h{eta_info}')
+                if main_proc:
+                    with open(log_path, 'a', newline='') as f:
+                        csv.writer(f).writerow([step, f'{mean_loss:.6f}', f'{speed:.3f}'])
+                if not torch.isfinite(torch.tensor(mean_loss)):
+                    raise RuntimeError(f'loss is {mean_loss} at step {step}; aborting without overwrite')
+            else:
+                mean_d = (loss_d_sum / n).item()
+                img_seen = step * cfg.n_dis * cfg.batch_size
+                log(f'step {step} | loss_g {mean_loss:.4f} | loss_d {mean_d:.4f} | '
+                    f'{img_seen / 1e6:.2f}M imgs | {speed:.2f} it/s | {hours:.2f}h{eta_info}')
+                if main_proc:
+                    with open(log_path, 'a', newline='') as f:
+                        csv.writer(f).writerow([step, f'{mean_loss:.6f}', f'{mean_d:.6f}', img_seen, f'{speed:.3f}'])
+                if not (torch.isfinite(torch.tensor(mean_loss)) and torch.isfinite(torch.tensor(mean_d))):
+                    raise RuntimeError(f'GAN loss non-finite (G={mean_loss}, D={mean_d}) at step {step}')
+                loss_d_sum.zero_()
             loss_sum.zero_()
             last_log, last_log_step = now, step
 
@@ -324,6 +458,8 @@ def main():
         ch_mults=_parse_ch_mults(args.ch_mults),
         num_heads=args.num_heads,
         lr=args.lr,
+        d_lr=args.d_lr,
+        n_dis=args.n_dis,
         max_images=args.max_images,
         ddim_steps=args.steps,
         ddim_spacing=spacing,
@@ -348,7 +484,10 @@ def main():
 
     if args.stage in ('all', 'sample'):
         if rank == 0:
-            samplers = ('ddim', 'ddpm') if args.stage == 'all' else (args.sampler,)
+            if cfg.model_type != 'ddpm':
+                samplers = ('gan',)
+            else:
+                samplers = ('ddim', 'ddpm') if args.stage == 'all' else (args.sampler,)
             n_grid = 16 if cfg.image_size >= 256 else 64
             generate_samples(
                 ckpt,
@@ -380,6 +519,10 @@ def main():
             spacing=args.spacing,
             nll_num=args.nll_num,
             recon_num=args.recon_num,
+            mem_num=args.mem_num,
+            eval_prc=not args.no_prc,
+            eval_kid=not args.no_kid,
+            eval_mode_metrics=not args.no_mode_metrics,
             ddim_sweep=args.ddim_sweep or args.sweep_only,
             sweep_only=args.sweep_only,
             sweep_num=args.sweep_num,

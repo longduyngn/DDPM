@@ -1,11 +1,12 @@
-"""End-to-end DDPM/DDIM training and evaluation on Modal GPUs.
+"""End-to-end DDPM/DDIM & GAN training and evaluation on Modal GPUs.
 
     modal run --detach modal_train.py --run cifar10
-    modal run --detach modal_train.py --run celeba
-    modal run --detach modal_train.py --run bedroom
-    modal run modal_train.py --run bedroom --resume --hours 8
-    DDPM_GPU=H100:2 modal run --detach modal_train.py --run bedroom
+    modal run --detach modal_train.py --run cifar10_sngan
+    modal run --detach modal_train.py --run cifar10_dcgan
+    modal run --detach modal_train.py --run cifar10_sngan --resume --hours 4
+    DDPM_GPU=L40S modal run --detach modal_train.py --run cifar10_sngan
     modal run --detach modal_train.py --run cifar10 --eval-only --ddim-sweep
+    modal run modal_train.py::compare --runs cifar10,cifar10_cosine,cifar10_sngan,cifar10_dcgan
 """
 import glob
 import json
@@ -50,6 +51,7 @@ def pipeline(run, run_name, hours, batch_size, lr, total_steps, base_ch, ch_mult
     if max_images:
         prep_args += ['--max-images', max_images]
     sh('prepare', *prep_args)
+    commit()
 
     if not eval_only:
         start_file = os.path.join(run_dir, 'started.json')
@@ -110,7 +112,7 @@ def pipeline(run, run_name, hours, batch_size, lr, total_steps, base_ch, ch_mult
     else:
         print(f'[*] final eval for step {final_step} already exists; skipping', flush=True)
 
-    # Optional FID curve across saved milestones (10k samples each for fast curve tracking)
+    # Optional FID/Precision/Recall curve across saved milestones (10k samples each)
     snapshots = sorted(glob.glob(os.path.join(run_dir, 'ema_*.pt')))
     picks = {round(i * (len(snapshots) - 1) / 4) for i in range(5)} if snapshots else set()
     for i in sorted(picks):
@@ -118,10 +120,13 @@ def pipeline(run, run_name, hours, batch_size, lr, total_steps, base_ch, ch_mult
         curve_dir = os.path.join(report, 'curve')
         if not os.path.exists(os.path.join(curve_dir, f'metrics_{run_name}_{step}.json')):
             sh('eval', '--ckpt', snapshots[i], '--cache-dir', cache, '--eval-out', curve_dir,
-               '--num', 10000, '--nll-num', 0, '--recon-num', 0, parallel=True)
+               '--num', 10000, '--nll-num', 0, '--recon-num', 0, '--mem-num', 0, parallel=True)
             commit()
 
-    if ddim_sweep and not os.path.exists(os.path.join(report, f'ddim_sweep_{run_name}_{final_step}.json')):
+    from src.config import get_config
+    if ddim_sweep and get_config(run).model_type == 'ddpm' and not os.path.exists(
+        os.path.join(report, f'ddim_sweep_{run_name}_{final_step}.json')
+    ):
         sh('eval', '--ckpt', latest, '--cache-dir', cache, '--eval-out', report, '--sweep-only', parallel=True)
         commit()
 
@@ -151,6 +156,7 @@ def run_remote(run, hours, batch_per_gpu, total_steps, base_ch, ch_mults, num_he
     eff_lr = lr if lr > 0 else cfg.lr * (batch_size / cfg.batch_size) ** 0.5
     print(f'{run_name} ({schedule or cfg.schedule}) | {gpus} GPU(s) | batch {batch_size} | lr {eff_lr:.2e}', flush=True)
 
+    os.environ.setdefault('TORCH_HOME', '/runs/.torch_cache')
     stop = threading.Event()
 
     def commit_periodically():
@@ -162,11 +168,36 @@ def run_remote(run, hours, batch_per_gpu, total_steps, base_ch, ch_mults, num_he
     try:
         pipeline(run, run_name, hours, batch_size, eff_lr, total_steps, base_ch, ch_mults,
                  num_heads, schedule, max_images, fid_num, ddim_sweep, eval_only,
-                 out='/runs', cache='/tmp/cache', code=CODE, commit=volume.commit,
+                 out='/runs', cache='/runs/.cache', code=CODE, commit=volume.commit,
                  gpus=gpus, compile=True, clock_token=clock_token)
     finally:
         stop.set()
         volume.commit()
+
+
+@app.function(image=image, gpu=GPU, cpu=4.0, memory=16384, volumes={'/runs': volume}, timeout=3600)
+def run_compare(runs: str, dataset: str = 'cifar10', num: int = 5000, out_dir: str = '/runs/compare_cifar10'):
+    os.environ.setdefault('TORCH_HOME', '/runs/.torch_cache')
+    if CODE not in sys.path:
+        sys.path.insert(0, CODE)
+    cmd = [
+        sys.executable, 'tools/eval_memorization.py',
+        '--dataset', dataset,
+        '--cache-dir', '/runs/.cache',
+        '--out-dir', out_dir,
+        '--num', str(num),
+        '--runs', *[r.strip() for r in runs.split(',') if r.strip()],
+        '--runs-root', '/runs',
+    ]
+    print('$', ' '.join(cmd), flush=True)
+    subprocess.run(cmd, cwd=CODE, check=True)
+    volume.commit()
+
+
+@app.local_entrypoint()
+def compare(runs: str = 'cifar10,cifar10_cosine,cifar10_sngan,cifar10_dcgan',
+            dataset: str = 'cifar10', num: int = 5000, out_dir: str = '/runs/compare_cifar10'):
+    run_compare.remote(runs, dataset, num, out_dir)
 
 
 @app.local_entrypoint()
