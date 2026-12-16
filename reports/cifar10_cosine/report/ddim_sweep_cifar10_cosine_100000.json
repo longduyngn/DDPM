@@ -1,0 +1,130 @@
+[
+  {
+    "steps": 10,
+    "eta": "0.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 23.66,
+    "fid": 18.78011930398759
+  },
+  {
+    "steps": 20,
+    "eta": "0.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 38.82,
+    "fid": 14.688795840833507
+  },
+  {
+    "steps": 50,
+    "eta": "0.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 95.37,
+    "fid": 12.845581411120236
+  },
+  {
+    "steps": 100,
+    "eta": "0.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 189.84,
+    "fid": 12.285562738819692
+  },
+  {
+    "steps": 10,
+    "eta": "0.5",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 20.38,
+    "fid": 21.11399513445525
+  },
+  {
+    "steps": 20,
+    "eta": "0.5",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 39.33,
+    "fid": 15.76146249001033
+  },
+  {
+    "steps": 50,
+    "eta": "0.5",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 95.98,
+    "fid": 12.979179943224096
+  },
+  {
+    "steps": 100,
+    "eta": "0.5",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 190.53,
+    "fid": 12.105675678936393
+  },
+  {
+    "steps": 10,
+    "eta": "1.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 20.54,
+    "fid": 34.45659470385863
+  },
+  {
+    "steps": 20,
+    "eta": "1.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 39.38,
+    "fid": 22.954346562020476
+  },
+  {
+    "steps": 50,
+    "eta": "1.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 96.17,
+    "fid": 16.32491110733872
+  },
+  {
+    "steps": 100,
+    "eta": "1.0",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 191.09,
+    "fid": 14.380967615422662
+  },
+  {
+    "steps": 10,
+    "eta": "hat",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 20.37,
+    "fid": 230.06354140438359
+  },
+  {
+    "steps": 20,
+    "eta": "hat",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 39.26,
+    "fid": 123.41532668922667
+  },
+  {
+    "steps": 50,
+    "eta": "hat",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 96.07,
+    "fid": 52.43563117445507
+  },
+  {
+    "steps": 100,
+    "eta": "hat",
+    "spacing": "linear",
+    "num_fake": 5000,
+    "sample_seconds": 190.53,
+    "fid": 28.204495642559095
+  }
+]

@@ -73,6 +73,7 @@ class Diffusion:
 
         self.timesteps = cfg.timesteps
         self.schedule = cfg.schedule
+        self.legacy = cfg.legacy_ckpt
         self.device = device
         self.betas = betas.float().to(device)
         self.alphas = alphas.float().to(device)
@@ -157,7 +158,7 @@ class Diffusion:
             return torch.randn(shape, generator=generator).to(self.device)
 
         if clip_denoised is None:
-            clip_denoised = (sampler == 'ddpm' or self.schedule == 'cosine')
+            clip_denoised = (sampler == 'ddpm' or self.schedule == 'cosine' or self.legacy)
 
         x = x_T.to(self.device) if x_T is not None else noise()
         if sampler == 'ddpm':

@@ -78,12 +78,12 @@ otherwise it keeps using quota.
 Apple-silicon GPUs work through PyTorch `mps` (no `torchrun`):
 
 ```bash
-python prepare_data.py --run mnist
-caffeinate -i python train.py --run mnist --max-hours 8
+python run.py --run mnist --stage prepare
+caffeinate -i python run.py --run mnist --stage train --max-hours 8
 ```
 
 Measured on an M5 (32 GB), short benchmark: CIFAR-10 model ~97 images/s, CelebA-64 model ~28
-images/s in full precision (what `train.py` uses on a Mac). Sustained speed may be lower.
+images/s in full precision (what `run.py` uses on a Mac). Sustained speed may be lower.
 
 ## Pausing and resuming the Modal CIFAR-10 run
 

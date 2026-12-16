@@ -33,6 +33,9 @@ class Config:
     hflip: bool = True
     max_images: int = 0            # 0 = use every image
     seed: int = 42
+    # True for checkpoints trained before 2026-12-13 (set automatically by config_from_dict): their time
+    # embedding divides the frequencies by `half` (now `half - 1`) and their DDIM always clipped x0.
+    legacy_ckpt: bool = False
 
     # DDIM evaluation defaults (per DDIM paper Appendix D.2)
     ddim_steps: int = 100
@@ -139,4 +142,6 @@ def config_from_dict(d):
     for key in ('ch_mults', 'attn_resolutions'):
         if key in filtered:
             filtered[key] = tuple(filtered[key])
+    if 'legacy_ckpt' not in d and 'ddim_eta' not in d:   # old configs have no DDIM fields
+        filtered['legacy_ckpt'] = True
     return Config(**filtered)

@@ -25,6 +25,7 @@ class UNet(nn.Module):
         super().__init__()
         ch = cfg.base_ch
         self.base_ch = ch
+        self.legacy = cfg.legacy_ckpt
         temb_dim = ch * 4
         self.time_mlp = nn.Sequential(nn.Linear(ch, temb_dim), nn.SiLU(), nn.Linear(temb_dim, temb_dim))
         self.conv_in = nn.Conv2d(cfg.channels, ch, 3, padding=1)
@@ -63,7 +64,7 @@ class UNet(nn.Module):
         self.conv_out = zero_(nn.Conv2d(cur, cfg.channels, 3, padding=1))
 
     def forward(self, x, t):
-        temb = self.time_mlp(timestep_embedding(t, self.base_ch))
+        temb = self.time_mlp(timestep_embedding(t, self.base_ch, self.legacy))
         h = self.conv_in(x)
         skips = [h]
         for layer in self.down:
