@@ -3,6 +3,7 @@
 % Encoding and language
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[english]{babel}
 
 % Page layout
@@ -42,7 +43,7 @@
     \vspace{1.8cm}
 
     % HUST 70th Anniversary Logo (1956 - 2026) -- upload figures/hust_logo.png to Overleaf
-    \includegraphics[width=0.32\textwidth]{figures/hust_logo.png}
+    \includegraphics[width=0.50\textwidth]{figures/hust_logo.png}
 
     \vspace{1.6cm}
     {\LARGE \textbf{PROJECT REPORT} \par}
@@ -51,12 +52,12 @@
     \vspace{1.5cm}
 
     \begin{tabular}{rl}
-        \textbf{Course:} & Project I \\[0.2cm]
-        \textbf{Course Code:} & IT3910E \\[0.2cm]
-        \textbf{Supervisor:} & Tran Duc Duy \\[0.3cm]
+        \textbf{Course:} & Intro to Deep Learning \\[0.2cm]
+        \textbf{Course Code:} & IT3320E \\[0.2cm]
+        \textbf{Supervisor:} & Tran Van Dang \\[0.3cm]
         \textbf{Students:} & 1. Nguyen Duy Long \quad (\textbf{ID:} 202416715) \\[0.15cm]
                            & 2. Nguyen Huu Duc Anh \quad (\textbf{ID:} 202416655) \\[0.15cm]
-                           & 3. [Student 3 Name] \quad (\textbf{ID:} [Student 3 ID]) \\[0.15cm]
+                           & 3. Nguyen Manh Hung \quad (\textbf{ID:} 202416700) \\[0.15cm]
                            & 4. Tran Nhat Uy \quad (\textbf{ID:} 202416763) \\
     \end{tabular}
 
@@ -72,9 +73,9 @@
 
 In recent years, deep generative models have emerged as a central research area in Artificial Intelligence. Rather than solely classifying or recognizing existing inputs, generative models aim to learn the underlying probability distribution of real data in order to synthesize novel, high-fidelity samples. Among these approaches, diffusion models---most notably Denoising Diffusion Probabilistic Models (DDPM) and Denoising Diffusion Implicit Models (DDIM)---have demonstrated remarkable sample quality and training stability without requiring adversarial discriminators.
 
-This report presents our team's end-to-end PyTorch implementation and experimental study of DDPM and DDIM, expanding from an initial MNIST prototype into a modular, multi-dataset training and evaluation framework. We implement the PixelCNN++-style U-Net backbone, both linear and cosine noise schedules, distributed mixed-precision training, and a comprehensive evaluation suite covering Fr\'echet Inception Distance (FID), Inception Score (IS), Variational Lower Bound (VLB) negative log-likelihood, Rate-Distortion curves, DDIM ODE reconstruction error, and Spherical Linear Interpolation (SLERP). Experiments are conducted across MNIST, Fashion-MNIST, CIFAR-10, CelebA-64, and LSUN Bedroom-64.
+This report presents our team's end-to-end PyTorch implementation and experimental study of DDPM and DDIM, expanding from an initial MNIST prototype into a modular, multi-dataset training and evaluation framework. We implement the PixelCNN++-style U-Net backbone, both linear and cosine noise schedules, distributed mixed-precision training, and a comprehensive evaluation suite covering Fr\'echet Inception Distance (FID), Inception Score (IS), Kernel Inception Distance (KID), Precision/Recall, Density/Coverage, Variational Lower Bound (VLB) negative log-likelihood, Rate-Distortion curves, DDIM ODE reconstruction error, nearest-neighbor $L_2$ memorization diagnostics, and Spherical Linear Interpolation (SLERP). Experiments are conducted across MNIST, Fashion-MNIST, CIFAR-10, CelebA-64, and LSUN Bedroom-64, alongside a Convolutional Variational Autoencoder (VAE) comparison on MNIST and a data-budget-matched CIFAR-10 comparison against Spectral-Norm ResNet GAN (SNGAN) and DCGAN baselines to analyze likelihood blurring and adversarial mode collapse both theoretically and empirically.
 
-We would like to express our sincere gratitude to our supervisor, Tran Duc Duy, for his dedicated guidance and feedback throughout Project I.
+We would like to express our sincere gratitude to our supervisor, Tran Duc Duy, for his dedicated guidance and feedback throughout this course.
 
 \tableofcontents
 \clearpage
@@ -86,17 +87,17 @@ We would like to express our sincere gratitude to our supervisor, Tran Duc Duy, 
 \chapter{INTRODUCTION}
 
 \section{Background and Motivation}
-The fundamental goal of generative modeling is to approximate an unknown data distribution $p_{\text{data}}(x)$ so that new samples $x$ can be drawn with realistic structure and diversity. Classical approaches such as Variational Autoencoders (VAE) and Generative Adversarial Networks (GAN) map a low-dimensional latent vector to image space; however, VAEs often suffer from blurry reconstructions due to likelihood/bottleneck trade-offs, while GANs can experience unstable adversarial optimization and mode collapse.
+The fundamental goal of generative modeling is to approximate an unknown data distribution $p_{\text{data}}(x)$ so that new samples $x$ can be drawn with realistic structure and diversity. Classical approaches such as Variational Autoencoders (VAE)~\cite{kingma2014vae} and Generative Adversarial Networks (GAN)~\cite{goodfellow2014gan} map a low-dimensional latent vector to image space; however, VAEs often suffer from blurry reconstructions due to likelihood/bottleneck trade-offs, while GANs can experience unstable adversarial optimization and mode collapse.
 
-Denoising Diffusion Probabilistic Models (DDPM) (Ho et al., 2020) address these limitations by formulating generation as iterative denoising directly in pixel space. A fixed forward process gradually corrupts clean images with Gaussian noise until they approach an isotropic Gaussian distribution, while a parameterized neural network learns the reverse transitions. Subsequent advances---including Denoising Diffusion Implicit Models (DDIM) (Song et al., 2021) and cosine noise schedules from Improved DDPM (Nichol \& Dhariwal, 2021)---dramatically accelerate sampling and improve likelihood performance.
+Denoising Diffusion Probabilistic Models (DDPM)~\cite{ho2020ddpm} address these limitations by formulating generation as iterative denoising directly in pixel space. A fixed forward process gradually corrupts clean images with Gaussian noise until they approach an isotropic Gaussian distribution, while a parameterized neural network learns the reverse transitions. Subsequent advances---including Denoising Diffusion Implicit Models (DDIM)~\cite{song2020ddim} and cosine noise schedules from Improved DDPM~\cite{nichol2021improved}---dramatically accelerate sampling and improve likelihood performance.
 
 \section{Project Objectives}
 The main objectives of this project are as follows:
 \begin{itemize}
-    \item Study the mathematical foundations of DDPM, DDIM, and Improved DDPM noise schedules.
+    \item Study the mathematical foundations of DDPM, DDIM, and Improved DDPM noise schedules, as well as variational bottleneck objectives (VAE) and adversarial GAN mode-collapse mechanisms.
     \item Build a modular, paper-faithful PyTorch codebase supporting reproducible multi-GPU and cloud training (Modal, Kaggle, and Google Colab).
-    \item Implement comprehensive quantitative and qualitative evaluation pipelines, including FID, IS, VLB bits/dim, Rate-Distortion, DDIM ODE reconstruction MSE, and SLERP latent interpolation.
-    \item Compare linear and cosine noise schedules empirically across multiple benchmarks: MNIST, Fashion-MNIST, CIFAR-10, CelebA-64, and LSUN Bedroom-64.
+    \item Implement comprehensive quantitative and qualitative evaluation pipelines, including FID, IS, KID, Precision/Recall, Density/Coverage, $L_2$ nearest-neighbor memorization, VLB bits/dim, Rate-Distortion, DDIM ODE reconstruction MSE, and SLERP latent interpolation.
+    \item Compare linear and cosine noise schedules empirically across MNIST, Fashion-MNIST, CIFAR-10, CelebA-64, and LSUN Bedroom-64, and benchmark DDPM/DDIM against a Convolutional VAE on MNIST and against SNGAN and DCGAN baselines on CIFAR-10 under an equal $25.6\text{M}$-image training budget.
 \end{itemize}
 
 \section{Scope and Team Organization}
@@ -134,8 +135,8 @@ where
 \section{Noise Schedules}
 The schedule $\beta_t$ governs the Signal-to-Noise Ratio $\text{SNR}(t) = \frac{\bar{\alpha}_t}{1 - \bar{\alpha}_t}$ over $T = 1000$ steps. Two schedules are studied in this project:
 \begin{itemize}
-    \item \textbf{Linear Schedule (Ho et al., 2020):} $\beta_t$ increases linearly from $\beta_1 = 10^{-4}$ to $\beta_T = 0.02$. Because $\alpha_t$ shrinks aggressively at large $t$, the final steps near $t = T$ carry negligible signal ($\bar{\alpha}_T \approx 4 \times 10^{-5}$).
-    \item \textbf{Cosine Schedule (Nichol \& Dhariwal, 2021):} $\bar{\alpha}_t$ is defined smoothly via a shifted cosine function to avoid overly rapid signal destruction in intermediate timesteps:
+    \item \textbf{Linear Schedule~\cite{ho2020ddpm}:} $\beta_t$ increases linearly from $\beta_1 = 10^{-4}$ to $\beta_T = 0.02$. Because $\alpha_t$ shrinks aggressively at large $t$, the final steps near $t = T$ carry negligible signal ($\bar{\alpha}_T \approx 4 \times 10^{-5}$).
+    \item \textbf{Cosine Schedule~\cite{nichol2021improved}:} $\bar{\alpha}_t$ is defined smoothly via a shifted cosine function to avoid overly rapid signal destruction in intermediate timesteps:
     \begin{equation}
         \begin{aligned}
             f(t) &= \cos^2\!\left(\frac{t/T + s}{1 + s} \cdot \frac{\pi}{2}\right), \\
@@ -308,10 +309,10 @@ The repository is organized cleanly around a single CLI entrypoint and modular c
     \item \texttt{run.py}: Unified CLI orchestrating five stages (\texttt{prepare}, \texttt{train}, \texttt{eval}, \texttt{sample}, or \texttt{all}) with preset overrides, DDP support, and time-budgeted checkpointing.
     \item \texttt{src/config.py}: Defines the frozen \texttt{Config} dataclass and 12 dataset/schedule presets (\texttt{PRESETS}).
     \item \texttt{src/modules.py} \& \texttt{src/network.py}: Implements the PixelCNN++-style \texttt{UNet} backbone and residual/attention layers.
-    \item \texttt{src/diffusion.py}: Implements noise schedules, $\mathcal{L}_{\text{simple}}$, DDPM and DDIM samplers, SLERP grids/lines, DDIM ODE reconstruction, and VLB/Rate-Distortion evaluation.
+    \item \texttt{src/diffusion.py} \& \texttt{src/gan.py}: Implements noise schedules, $\mathcal{L}_{\text{simple}}$, DDPM/DDIM samplers, SLERP grids/lines, DDIM ODE reconstruction, VLB/Rate-Distortion evaluation, as well as the SNGAN-ResNet and DCGAN architectures and adversarial losses.
     \item \texttt{src/data.py}: Downloads, crops/resizes, and caches datasets into memory-mapped \texttt{.npy} files or JPEG directories.
-    \item \texttt{src/eval.py} \& \texttt{src/utils.py}: Handles distributed sampling, \texttt{torch-fidelity} FID/IS calculation, DDIM $(\eta, \text{steps})$ sweeps, atomic saves, and EMA maintenance.
-    \item \texttt{modal\_train.py} \& \texttt{tools/}: Automates cloud execution on Modal (\texttt{L4} default or \texttt{L40S}/\texttt{H100} via \texttt{DDPM\_GPU}, persistent volume), Kaggle kernel generation (\texttt{make\_kaggle\_kernel.py}), and figure plotting (\texttt{make\_figures.py}, \texttt{compare\_runs.py}).
+    \item \texttt{src/eval.py}, \texttt{src/metrics.py}, \& \texttt{src/utils.py}: Handles distributed sampling, \texttt{torch-fidelity} FID/IS/KID/Precision/Recall calculation, Density/Coverage, $K$-means mode diagnostics, pixel/feature $L_2$ nearest-neighbor memorization, DDIM $(\eta, \text{steps})$ sweeps, atomic saves, and EMA maintenance.
+    \item \texttt{modal\_train.py} \& \texttt{tools/}: Automates cloud execution on Modal (\texttt{L4} default or \texttt{L40S}/\texttt{H100} via \texttt{DDPM\_GPU}, persistent volume), Kaggle kernel generation (\texttt{make\_kaggle\_kernel.py}), cross-model memorization evaluation (\texttt{eval\_memorization.py}), and figure plotting (\texttt{make\_figures.py}, \texttt{compare\_runs.py}).
 \end{itemize}
 
 \section{Data Preparation and Caching}
@@ -336,7 +337,7 @@ Table~\ref{tab:presets} summarizes the $32\times 32$ and $64\times 64$ configura
 
 \begin{table}[H]
     \centering
-    \caption{Default configuration presets evaluated in Chapter~4 (\path{src/config.py}, $T = 1000$, $\beta \in [10^{-4}, 0.02]$ for linear).}
+    \caption{Default configuration presets evaluated in Chapter~4 (\texttt{src/config.py}, $T = 1000$, $\beta \in [10^{-4}, 0.02]$ for linear).}
     \label{tab:presets}
     \footnotesize
     \setlength{\tabcolsep}{3.5pt}
@@ -381,11 +382,11 @@ Using \texttt{src/eval.py}, EMA checkpoints are evaluated with the following pro
 \end{itemize}
 
 \section{Quantitative Results}
-Table~\ref{tab:results} summarizes the final reported metrics stored in \path{reports/*/report/final/} together with final training loss and throughput from \path{reports/*/log.csv} across all eight completed runs, while Table~\ref{tab:fid_curves} tracks the 10k-sample FID trajectories across checkpoints.
+Table~\ref{tab:results} summarizes the final reported metrics stored across \path{reports/*/report/final/}, \path{extra/}, and \path{gan_setting/} together with final training loss and throughput from \path{reports/*/log.csv} across all eight completed runs, while Table~\ref{tab:fid_curves} tracks the 10k-sample FID trajectories across checkpoints.
 
 \begin{table}[H]
     \centering
-    \caption{Quantitative evaluation results across all eight completed runs (DDIM, 100 steps, $\eta=0.0$). Note: \texttt{cifar10*} ran with batch 256 ($\text{lr}=2.83\times 10^{-4}$, L40S); raw MSE losses are not comparable across linear vs.\ cosine schedules.}
+    \caption{Quantitative evaluation results across all eight completed runs (DDIM, 100 steps, $\eta=0.0$). Note: \texttt{cifar10*} ran with batch 256 ($\text{lr}=2.83\times 10^{-4}$, L40S); raw MSE losses are not comparable across linear vs.\ cosine schedules. For \texttt{mnist}, Train/Test FID use 10k generated samples; for \texttt{cifar10} and \texttt{cifar10\_cosine}, Test FID, VLB, Recon MSE, and RD RMSE come from \texttt{report/gan\_setting/} and \texttt{report/extra/} (for \texttt{cifar10\_cosine}, \texttt{gan\_setting/} applies the Improved DDPM constant-striding and \texttt{clip\_denoised=True} DDIM fix, improving Train FID from $7.3345$ with IS $8.933 \pm 0.125$ pre-fix to $5.7448$ with IS $8.903 \pm 0.138$).}
     \label{tab:results}
     \footnotesize
     \setlength{\tabcolsep}{3.5pt}
@@ -394,10 +395,10 @@ Table~\ref{tab:results} summarizes the final reported metrics stored in \path{re
         \toprule
         \textbf{Run} & \textbf{Step} & \textbf{Loss} & \textbf{it/s} & \textbf{Train FID} & \textbf{Test FID} & \textbf{IS} & \textbf{VLB (bpd)} & \textbf{Recon MSE} & \textbf{RD RMSE} \\
         \midrule
-        \texttt{mnist} & 30k & 0.0157 & 6.15 & 2.3138 & --- & --- & --- & --- & --- \\
-        \texttt{fashion\_mnist} & 40k & 0.0253 & 9.51 & 3.0541 & --- & --- & --- & --- & --- \\
-        \texttt{cifar10} & 100k & 0.0285 & 6.42 & 8.3497 & --- & $8.415 \pm 0.068$ & --- & --- & --- \\
-        \texttt{cifar10\_cosine} & 100k & 0.0529 & 6.43 & \textbf{7.3345} & --- & $\mathbf{8.933 \pm 0.125}$ & --- & --- & --- \\
+        \texttt{mnist} & 30k & 0.0157 & 6.15 & 2.3138 & 2.9218 & --- & 1.3773 & 0.000794 & 0.4016 \\
+        \texttt{fashion\_mnist} & 40k & 0.0253 & 9.51 & 3.0541 & 3.9904 & --- & 2.5816 & 0.007636 & 0.7395 \\
+        \texttt{cifar10} & 100k & 0.0285 & 6.42 & 8.3497 & 10.3755 & $8.415 \pm 0.068$ & 3.8457 & \textbf{0.001533} & 0.9505 \\
+        \texttt{cifar10\_cosine} & 100k & 0.0529 & 6.43 & \textbf{5.7448} & \textbf{7.7868} & $\mathbf{8.903 \pm 0.138}$ & \textbf{3.6613} & 0.002744 & \textbf{0.6475} \\
         \texttt{celeba64} & 200k & 0.0183 & 3.50 & 6.9796 & \textbf{7.5116} & --- & 3.6437 & \textbf{0.000428} & 0.9717 \\
         \texttt{celeba64\_cosine} & 200k & 0.0356 & 3.15 & \textbf{4.6101} & 7.7142 & --- & \textbf{3.5068} & 0.001699 & \textbf{0.6727} \\
         \texttt{bedroom64} & 200k & 0.0221 & 3.49 & \textbf{5.3246} & \textbf{7.9401} & --- & 3.4684 & \textbf{0.000812} & 0.9083 \\
@@ -409,7 +410,7 @@ Table~\ref{tab:results} summarizes the final reported metrics stored in \path{re
 
 \begin{table}[H]
     \centering
-    \caption{FID convergence across training milestones (10k generated samples, DDIM 100 steps; final 50k values shown in parentheses). For \texttt{celeba64\_cosine} and \texttt{bedroom64\_cosine}, mid-run checkpoints were saved at 111.28k and 108.5k steps, respectively.}
+    \caption{FID convergence across training milestones (10k generated samples, DDIM 100 steps; final 50k Train / Test values shown in parentheses where available). For \texttt{celeba64\_cosine} and \texttt{bedroom64\_cosine}, mid-run checkpoints were saved at 111.28k and 108.5k steps, respectively. Asterisks ($*$) denote post-hoc \texttt{report/extra/} 10k evaluations (including Test FID against 10k CIFAR-10 test images and post-fix cosine DDIM).}
     \label{tab:fid_curves}
     \footnotesize
     \setlength{\tabcolsep}{4pt}
@@ -418,8 +419,8 @@ Table~\ref{tab:results} summarizes the final reported metrics stored in \path{re
         \toprule
         \textbf{Run} & \textbf{25k} & \textbf{50k / 75k} & \textbf{100k / 108.5k--125k} & \textbf{150k} & \textbf{200k (50k final)} \\
         \midrule
-        \texttt{cifar10} & 15.06 & 11.34 (50k) / 10.47 (75k) & 10.24 (100k) & --- & --- (8.35) \\
-        \texttt{cifar10\_cosine} & 20.59 & 12.47 (50k) / 10.48 (75k) & 9.32 (100k) & --- & --- (7.33) \\
+        \texttt{cifar10} (Train / Test) & 15.06 & 11.34 (50k) / 10.47 (75k) & 10.24 / 12.22$^*$ (100k) & --- & --- (8.35 / 10.38) \\
+        \texttt{cifar10\_cosine} (Train / Test) & 20.59 & 12.47 (50k) / 10.48 (75k) & 9.32 (7.62 / 9.60$^*$) (100k) & --- & --- (\textbf{5.74} / \textbf{7.79}) \\
         \texttt{celeba64} (Train / Test) & 84.41 / 91.66 & 15.24 / 19.35 (75k) & \textbf{6.52} / \textbf{7.86} (125k) & 7.45 / 8.17 & 7.83 / 8.28 (6.98 / 7.51) \\
         \texttt{celeba64\_cosine} (Train / Test) & 68.61 / 75.79 & 32.65 / 38.66 (75k) & 16.85 / 22.14 (111.3k) & 8.03 / 11.99 & \textbf{5.56} / 8.54 (4.61 / 7.71) \\
         \texttt{bedroom64} (Train / Test) & 112.09 / 115.68 & 35.27 / 38.27 (75k) & 8.62 / 11.20 (125k) & 7.24 / 9.77 & \textbf{6.41} / \textbf{8.92} (5.32 / 7.94) \\
@@ -457,10 +458,10 @@ Table~\ref{tab:results} summarizes the final reported metrics stored in \path{re
 \section{Linear vs. Cosine Schedule Analysis}
 Comparing the linear and cosine noise schedules across Table~\ref{tab:results}, Table~\ref{tab:fid_curves}, and Figures~\ref{fig:cifar10_compare}--\ref{fig:rd_compare} highlights several consistent mechanisms:
 \begin{itemize}
-    \item \textbf{Early vs.\ Late Convergence Dynamics:} Across all three multi-schedule benchmarks, the cosine schedule starts more slowly in perceptual FID during intermediate steps---for instance, at 50k steps on CIFAR-10 ($12.47$ vs.\ $11.34$) and at 75k steps on CelebA-64 ($32.65$ vs.\ $15.24$) and Bedroom-64 ($46.43$ vs.\ $35.27$). Because cosine preserves higher $\text{SNR}(t)$ over small and moderate $t$, more training capacity is devoted to high-frequency detail refinement rather than coarse layout at high noise. Once global structure stabilizes, cosine overtakes linear on CIFAR-10 at 100k steps (Train FID $7.33$ vs.\ $8.35$, IS $8.93$ vs.\ $8.42$) and on CelebA-64 Train FID at 200k steps ($4.61$ vs.\ $6.98$). On the structurally diverse Bedroom-64 dataset, linear already stabilizes near $6.41$ (10k) by 200k steps, whereas cosine is still descending steeply ($46.43 \to 34.86 \to 20.45 \to 10.62$) and has not yet caught up within the 200k-step budget.
+    \item \textbf{Early vs.\ Late Convergence Dynamics:} Across all three multi-schedule benchmarks, the cosine schedule starts more slowly in perceptual FID during intermediate steps---for instance, at 50k steps on CIFAR-10 ($12.47$ vs.\ $11.34$) and at 75k steps on CelebA-64 ($32.65$ vs.\ $15.24$) and Bedroom-64 ($46.43$ vs.\ $35.27$). Because cosine preserves higher $\text{SNR}(t)$ over small and moderate $t$, more training capacity is devoted to high-frequency detail refinement rather than coarse layout at high noise. Once global structure stabilizes, cosine overtakes linear on CIFAR-10 at 100k steps (Train FID $7.33$ pre-fix and $5.74$ post-fix vs.\ $8.35$, IS $8.90$--$8.93$ vs.\ $8.42$) and on CelebA-64 Train FID at 200k steps ($4.61$ vs.\ $6.98$). On the structurally diverse Bedroom-64 dataset, linear already stabilizes near $6.41$ (10k) by 200k steps, whereas cosine is still descending steeply ($46.43 \to 34.86 \to 20.45 \to 10.62$) and has not yet caught up within the 200k-step budget.
     \item \textbf{Loss Magnitude vs.\ Sample Quality:} Final training losses are roughly twice as high for cosine ($0.0529$ on CIFAR-10, $0.0356$ on CelebA-64, $0.0409$ on Bedroom-64) as for linear ($0.0285$, $0.0183$, $0.0221$). Because $\mathcal{L}_{\text{simple}}$ weights all $t$ uniformly and cosine spends fewer steps in trivial near-zero-signal regimes, raw MSE losses are schedule-dependent and cannot be compared directly across schedules.
-    \item \textbf{Likelihood, Rate-Distortion, and Perceptual Quality Trade-off:} On both $64\times 64$ datasets, cosine consistently lowers total VLB negative log-likelihood ($3.5068$ vs.\ $3.6437$ bpd on CelebA-64; $3.2162$ vs.\ $3.4684$ bpd on Bedroom-64) and final distortion RMSE ($0.673$ vs.\ $0.972$ on CelebA-64; $0.615$ vs.\ $0.908$ on Bedroom-64). Figure~\ref{fig:rd_compare} shows why: on CelebA-64, cumulative rate up to $k=1000$ (excluding $L_0$) is $1.5390$ bpd for linear versus $1.9543$ bpd for cosine, meaning cosine spends slightly more rate across intermediate denoising steps to achieve much lower residual error, dramatically reducing the terminal discretized $L_0$ term ($\approx 1.55$ vs.\ $2.10$ bpd). However, on Bedroom-64 at 200k steps, superior VLB likelihood does not translate to lower FID ($9.38$ vs.\ $5.32$), confirming that bits/dim is dominated by imperceptible local pixel statistics whereas FID emphasizes global semantic coherence.
-    \item \textbf{DDIM ODE Reconstruction Fidelity:} Linear achieves nearly four times lower reconstruction MSE on CelebA-64 ($0.000428$ vs.\ $0.001699$, $\approx 3.97\times$) and nearly three times lower MSE on Bedroom-64 ($0.000812$ vs.\ $0.002385$, $\approx 2.94\times$). This gap stems both from smoother high-noise trajectories and from our implementation detail in \texttt{src/diffusion.py}: forward ODE inversion integrates unclipped $\epsilon_\theta$, whereas cosine reverse decoding automatically enables \texttt{clip\_denoised=True}, breaking exact ODE reversibility near extreme pixel values.
+    \item \textbf{Likelihood, Rate-Distortion, and Perceptual Quality Trade-off:} Across CIFAR-10 ($3.6613$ vs.\ $3.8457$ bpd; final RD RMSE $0.648$ vs.\ $0.951$) and both $64\times 64$ datasets ($3.5068$ vs.\ $3.6437$ bpd on CelebA-64; $3.2162$ vs.\ $3.4684$ bpd on Bedroom-64; final RD RMSE $0.673$ vs.\ $0.972$ and $0.615$ vs.\ $0.908$), cosine consistently lowers total VLB negative log-likelihood and final distortion RMSE. Figure~\ref{fig:rd_compare} shows why: on CelebA-64, cumulative rate up to $k=1000$ (excluding $L_0$) is $1.5390$ bpd for linear versus $1.9543$ bpd for cosine (and $1.7623$ vs.\ $2.1416$ bpd on CIFAR-10), meaning cosine spends slightly more rate across intermediate denoising steps to achieve much lower residual error, dramatically reducing the terminal discretized $L_0$ term ($\approx 1.55$ vs.\ $2.10$ bpd on CelebA-64). However, on Bedroom-64 at 200k steps, superior VLB likelihood does not translate to lower FID ($9.38$ vs.\ $5.32$), confirming that bits/dim is dominated by imperceptible local pixel statistics whereas FID emphasizes global semantic coherence.
+    \item \textbf{DDIM ODE Reconstruction Fidelity:} Linear achieves consistently lower reconstruction MSE across all paired benchmarks---$1.79\times$ lower on CIFAR-10 ($0.001533$ vs.\ $0.002744$), nearly $4\times$ lower on CelebA-64 ($0.000428$ vs.\ $0.001699$), and nearly $3\times$ lower on Bedroom-64 ($0.000812$ vs.\ $0.002385$). This gap stems both from smoother high-noise trajectories and from our implementation detail in \texttt{src/diffusion.py}: forward ODE inversion integrates unclipped $\epsilon_\theta$, whereas cosine reverse decoding automatically enables \texttt{clip\_denoised=True}, breaking exact ODE reversibility near extreme pixel values.
     \item \textbf{Sample-Count Bias and Train--Test FID Gap:} Because finite-sample Fr\'echet distance exhibits positive bias, 10k-sample FID is systematically higher than 50k-sample FID at the same checkpoint (e.g., CIFAR-10 $10.24$ vs.\ $8.35$; CelebA-64 $7.83$ vs.\ $6.98$; Bedroom-64 $6.41$ vs.\ $5.32$), underscoring that comparisons must match sample count. Additionally, on CelebA-64 at 200k steps, linear exhibits a small Train--Test FID gap ($6.98$ vs.\ $7.51$), whereas cosine attains a much lower Train FID ($4.61$) while Test FID remains at $7.71$, reflecting tighter fitting to the training distribution alongside higher variance of the 5,000-image test reference set.
     \item \textbf{Sampling Wall-Clock Cost:} Generating 50,000 samples with 100-step DDIM takes $10{,}300$--$11{,}823\text{ s}$ ($\approx 2.9$--$3.3$ hours) at $64\times 64$ resolution in our evaluation runs, highlighting the remaining inference bottleneck of iterative pixel-space diffusion relative to single-step generators.
 \end{itemize}
@@ -476,8 +477,8 @@ Comparing the linear and cosine noise schedules across Table~\ref{tab:results}, 
 \section{Baseline 32\texorpdfstring{$\times$}{x}32 Benchmarks and DDPM vs.\ DDIM Verification}
 To evaluate across all scales rather than focusing only on $64 \times 64$ runs, we examine the three $32 \times 32$ benchmarks alongside empirical verification of DDIM's theoretical speedup from Chapter~2:
 \begin{itemize}
-    \item \textbf{MNIST \& Fashion-MNIST Convergence:} Using a compact $8.95\text{M}$-parameter U-Net (\texttt{ch=64}), MNIST training loss drops rapidly and stabilizes near $0.0157$ by 30k steps (Figure~\ref{fig:mnist_fmnist_curves}, left), reaching FID $2.3138$. Fashion-MNIST exhibits monotonic FID improvement from $3.4482$ at 25k steps to $3.0541$ at 40k steps (Figure~\ref{fig:mnist_fmnist_curves}, right). Because \texttt{torch-fidelity} extracts Inception-v3 features pretrained on RGB ImageNet-1k (replicated across 3 channels for grayscale inputs), absolute grayscale FID values are most meaningful for tracking within-dataset convergence rather than cross-domain comparisons with natural RGB images.
-    \item \textbf{CIFAR-10 FID \& Inception Score Dynamics:} Across 25k, 50k, 75k, and 100k checkpoints (10k-sample DDIM-100), Inception Score rises steadily for \texttt{cifar10} ($7.73 \to 8.10 \to 8.25 \to 8.37$, reaching $8.415 \pm 0.068$ on 50k samples) and consistently leads on \texttt{cifar10\_cosine} ($8.18 \to 8.63 \to 8.85 \to 8.76$, reaching $8.933 \pm 0.125$ on 50k samples). Although cosine exhibits higher 25k FID ($20.59$ vs.\ $15.06$), its higher local-detail $\text{SNR}(t)$ enables both superior Inception Score and lower final 50k FID ($7.3345$ vs.\ $8.3497$).
+    \item \textbf{MNIST \& Fashion-MNIST Convergence:} Using a compact $8.95\text{M}$-parameter U-Net (\texttt{ch=64}), MNIST training loss drops rapidly and stabilizes near $0.0157$ by 30k steps (Figure~\ref{fig:mnist_fmnist_curves}, left), reaching Train FID $2.3138$, Test FID $2.9218$, VLB $1.3773$ bpd, and ODE reconstruction MSE $0.000794$. Fashion-MNIST exhibits monotonic FID improvement from $3.4482$ at 25k steps to $3.0541$ at 40k steps (Figure~\ref{fig:mnist_fmnist_curves}, right; Test FID $3.9904$, VLB $2.5816$ bpd). Because \texttt{torch-fidelity} extracts Inception-v3 features pretrained on RGB ImageNet-1k (replicated across 3 channels for grayscale inputs), absolute grayscale FID values are most meaningful for tracking within-dataset convergence rather than cross-domain comparisons with natural RGB images.
+    \item \textbf{CIFAR-10 FID \& Inception Score Dynamics:} Across 25k, 50k, 75k, and 100k checkpoints (10k-sample DDIM-100), Inception Score rises steadily for \texttt{cifar10} ($7.73 \to 8.10 \to 8.25 \to 8.37$, reaching $8.415 \pm 0.068$ on 50k samples) and consistently leads on \texttt{cifar10\_cosine} ($8.18 \to 8.63 \to 8.85 \to 8.76$, reaching $8.933 \pm 0.125$ pre-fix and $8.903 \pm 0.138$ post-fix on 50k samples). Although cosine exhibits higher 25k FID ($20.59$ vs.\ $15.06$), its higher local-detail $\text{SNR}(t)$ enables both superior Inception Score and lower final 50k FID ($7.3345$ pre-fix and $5.7448$ post-fix vs.\ $8.3497$).
     \item \textbf{1000-Step DDPM vs.\ 100-Step DDIM Empirical Parity:} Figures~\ref{fig:ddpm_vs_ddim_grids} and~\ref{fig:ddpm_vs_ddim_seq} compare 1000-step ancestral DDPM ($\sigma_t = \sqrt{\beta_t}$) against 100-step deterministic DDIM ($\eta = 0.0$) evaluated on the \emph{exact same} 100k CIFAR-10 and 40k Fashion-MNIST checkpoints. Both visually confirm Theorem~1 and Appendix~C.1~\cite{song2020ddim}: without any retraining, 100-step DDIM preserves object boundaries, global lighting, and class diversity on par with 1000-step DDPM at $10\times$ fewer network evaluations. Figure~\ref{fig:ddpm_vs_ddim_seq} also illustrates Proposition~1 in pixel space: DDPM injects stochastic Gaussian perturbations $z_t$ until late reverse timesteps, whereas deterministic DDIM follows smooth Probability Flow ODE characteristics so color and silhouette solidify monotonically along $d\sigma(t)$.
 \end{itemize}
 
@@ -544,42 +545,295 @@ Figures~\ref{fig:grids_32}--\ref{fig:slerp} illustrate qualitative DDIM ($\eta =
 \end{figure}
 
 % -------------------- CHAPTER 5 --------------------
+\chapter{COMPARISON WITH VAE AND GAN BASELINES}
+
+To contextualize diffusion models within the broader generative-modeling landscape, we compare DDPM/DDIM against the two canonical single-pass paradigms: a likelihood-based \textbf{Variational Autoencoder (VAE)} on MNIST (Section~\ref{sec:vae_mnist}, illustrating latent bottleneck compression and output blurring) and two adversarial \textbf{GAN baselines} on CIFAR-10 (Sections~\ref{sec:gan_protocol}--\ref{sec:gan_results}, illustrating the precision--diversity trade-off and mode collapse).
+
+\section{Convolutional VAE vs.\ DDPM on MNIST (Latent Bottleneck and Blur)}
+\label{sec:vae_mnist}
+
+\subsection{VAE Architecture, Formulation, and Setup}
+In \path{VAE-MNIST/}, we implemented and trained a convolutional VAE~\cite{kingma2014vae} on the identical $32 \times 32 \times 1$ zero-padded MNIST preprocessing used by our \texttt{mnist} DDPM preset (60,000 training and 10,000 test digits, padded from $28 \times 28$ by $2$ pixels on each side, scaled to $[0, 1]$ for Bernoulli decoding):
+\begin{itemize}
+    \item \textbf{Encoder ($0.101\text{M}$ params):} Three stride-2 $3\times 3$ convolutions ($1 \to 32 \to 64 \to 128$, \texttt{ReLU}) downsample $32\times 32 \to 4\times 4$, followed by flattening ($2{,}048$-d) and linear heads predicting $(\mu_\phi(x), \log \sigma_\phi^2(x)) \in \mathbb{R}^2$ (\texttt{EMBEDDING\_DIM=2}). Latent codes are sampled via the reparameterization trick $z = \mu_\phi(x) + \sigma_\phi(x) \odot \epsilon$, $\epsilon \sim \mathcal{N}(0, \mathbf{I}_2)$.
+    \item \textbf{Decoder ($0.099\text{M}$ params; $0.200\text{M}$ total):} Projects $z \in \mathbb{R}^2$ to $128 \times 4 \times 4$ and upsamples via three stride-2 transposed convolutions ($128 \to 64 \to 32 \to 1$, \texttt{ReLU}, terminal sigmoid $\sigma$) to output Bernoulli pixel probabilities $\hat{x} \in (0, 1)^{32\times 32}$. For comparison, our \texttt{mnist} DDPM U-Net uses $8.95\text{M}$ parameters in full $1024$-dimensional pixel space.
+    \item \textbf{Training Objective ($\beta$-weighted ELBO):} Trained for $100$ epochs at batch size $64$ ($6.0\text{M}$ training views, vs.\ $3.84\text{M}$ views over $30\text{k}$ steps for \texttt{mnist} DDPM) using Adam ($\text{lr} = 10^{-3}$ with \texttt{ReduceLROnPlateau}, factor $0.1$, patience $2$), minimizing:
+    \begin{equation}
+        \mathcal{L}_{\text{VAE}}(\theta, \phi) = 500 \cdot \mathcal{L}_{\text{BCE}}(x, \hat{x}) + D_{\text{KL}}\!\left(q_\phi(z \mid x) \,\|\, \mathcal{N}(0, \mathbf{I}_2)\right),
+    \end{equation}
+    where $\mathcal{L}_{\text{BCE}}$ is the \emph{pixel-averaged} binary cross-entropy over $D = 1024$ pixels and $D_{\text{KL}} = -\frac{1}{2}\sum_{j=1}^2 (1 + \log \sigma_{\phi,j}^2 - \mu_{\phi,j}^2 - \sigma_{\phi,j}^2)$. Equivalently, relative to unnormalized sum-BCE ELBO ($1024 \cdot \mathcal{L}_{\text{BCE}}$), the weighting $500$ corresponds to $\beta \approx 1024/500 \approx 2.05 > 1$ in the $\beta$-VAE framework~\cite{higgins2017betavae}, favoring a compact, continuous Gaussian latent space over sharp high-frequency reconstruction.
+\end{itemize}
+
+\subsection{Why VAEs Blur While DDPM Preserves Sharp Strokes}
+In a low-dimensional bottleneck VAE ($d_z = 2 \ll D = 1024$), distinct digit classes and stroke thicknesses must pack tightly into $\mathbb{R}^2$ so that $q_\phi(z \mid x)$ stays close to $\mathcal{N}(0, \mathbf{I}_2)$. Because the decoder models pixel intensities conditionally independently ($p_\theta(x \mid z) = \prod_{i=1}^D \text{Bernoulli}(x_i; \hat{x}_i(z))$), any ambiguity in $z$---where encodings of visually similar digits such as $3, 5, 8$ or $4, 7, 9$ overlap---causes the optimal BCE/MSE decoder to output the \textbf{conditional expectation} $\mathbb{E}[x_i \mid z]$, smearing multiple plausible stroke positions into soft gray halos. Conversely, DDPM maintains the full $32\times 32$ spatial dimensionality at every timestep $t$ and distributes uncertainty across $T=1000$ sequential Markov transitions (or $100$ DDIM steps), committing cleanly to one crisp stroke trajectory per sample.
+
+\subsection{MNIST Quantitative and Visual Comparison}
+Table~\ref{tab:vae_vs_ddpm_mnist} and Figures~\ref{fig:vae_mnist_train}--\ref{fig:mnist_nn_compare} compare \texttt{VAE-MNIST} and \texttt{mnist} DDPM across 10,000 generated samples against all 60,000 MNIST training digits (\path{reports/mnist/report/extra/memorization_mnist_30000.json}):
+
+\begin{table}[H]
+    \centering
+    \caption{Comparison between Convolutional VAE (\texttt{VAE-MNIST}, $d_z=2$, 100 epochs) and DDPM (\texttt{mnist}, 30k steps, DDIM 100 steps) on $32\times 32$ padded MNIST ($L_2$ 1-NN computed over 10,000 samples vs.\ 60,000 training images; real test baseline $\bar{d}_{1,\text{pixel}} = 8.44$, $\bar{d}_{1,\text{feat}} = 6.55$).}
+    \label{tab:vae_vs_ddpm_mnist}
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lcccccccccc}
+        \toprule
+        \textbf{Model} & \textbf{Params} & \textbf{Latent Dim} & \textbf{Pixel $\bar{d}_1$} & \textbf{Pixel $p_{05}$} & \textbf{Pixel $\Delta_{\text{test-gen}}$} & \textbf{Feat $\bar{d}_1$} & \textbf{Feat $p_{05}$} & \textbf{Feat $\Delta_{\text{test-gen}}$} & \textbf{Feat $r < 0.7$} \\
+        \midrule
+        \texttt{real\_test} (10k) & --- & --- & 8.44 & 3.33 & 0.00 & 6.55 & 5.01 & 0.00 & 0.02\% \\
+        \texttt{mnist} DDPM & 8.95M & $32\times 32$ (1024) & 8.88 & 3.67 & $-0.45$ & \textbf{6.79} & \textbf{5.17} & $\mathbf{-0.24}$ & 0.01\% \\
+        \texttt{VAE-MNIST} & 0.200M & 2 & 9.16 & 5.11 & $-0.72$ & 11.05 & 7.79 & $-4.50$ & 0.00\% \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.68\textwidth]{figures/vae_mnist_loss_plot.png} \\[0.35cm]
+    \includegraphics[width=0.48\textwidth]{figures/vae_mnist_embedding.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/vae_mnist_manifold_grid.png}
+    \caption{\texttt{VAE-MNIST} training and 2D latent geometry: training/validation loss over 100 epochs (top, converging around train $110.5$ / val $113.0$ after the epoch-31 LR reduction), test-set means $\mu_\phi(x)$ in $\mathbb{R}^2$ colored by digit class (bottom-left), and decoded manifold traversal over the latent plane (bottom-right). Class~`1' (top) and `0' (bottom-right) isolate cleanly, whereas `2', `3', `5', `8' and `4', `7', `9' overlap heavily around the origin.}
+    \label{fig:vae_mnist_train}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.49\textwidth]{figures/vae_mnist_recon.png}
+    \hfill
+    \includegraphics[width=0.49\textwidth]{figures/vae_mnist_random.png} \\[0.35cm]
+    \includegraphics[width=0.38\textwidth]{figures/grid_mnist_30000_ddim.png}
+    \caption{Visual sharpness comparison on MNIST: \texttt{VAE-MNIST} test reconstructions (top-left), random prior samples $z \sim \mathcal{N}(0, \mathbf{I}_2)$ (top-right), and 100-step DDIM samples from \texttt{mnist} at 30k steps (bottom, Train FID $2.31$, Test FID $2.92$, VLB $1.38$ bpd). While the VAE reconstructs isolated clusters (`0', `1') cleanly, overlapped classes (`3', `5', `8', `9') exhibit pronounced stroke blurring, whereas DDPM yields crisp, high-contrast digits.}
+    \label{fig:vae_vs_ddpm_grids}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.48\textwidth]{figures/nn_hist_pixel_mnist_30000.png}
+    \hfill
+    \includegraphics[width=0.48\textwidth]{figures/nn_hist_inception_feature_mnist_30000.png} \\[0.35cm]
+    \includegraphics[width=0.49\textwidth]{figures/nn_strip_pixel_vae_mnist_30000.png}
+    \hfill
+    \includegraphics[width=0.49\textwidth]{figures/nn_strip_pixel_ddpm_mnist_30000.png}
+    \caption{Pixel vs.\ Inception-v3 feature $L_2$ nearest-neighbor diagnostics on MNIST (10,000 samples vs.\ 60,000 training images): pixel-space $d_1$ histogram (top-left), Inception feature-space $d_1$ histogram (top-right), and nearest-neighbor visual strips for VAE (bottom-left) vs.\ DDPM (bottom-right).}
+    \label{fig:mnist_nn_compare}
+\end{figure}
+
+Three key insights emerge from the MNIST comparison:
+\begin{enumerate}
+    \item \textbf{Pixel Distance Masks Blurring That Feature Distance Immediately Exposes:} In raw pixel space ($[0,1]^{1024}$), VAE's mean 1-NN distance ($\bar{d}_1 = 9.16$) sits deceptively close to DDPM ($8.88$) and the real test baseline ($8.44$), peaking sharply near $d_1 \approx 9.5$--$10.5$ (Figure~\ref{fig:mnist_nn_compare}, top-left) because smoothed strokes remain near the average pixel intensity of real digits. In 2048-d Inception-v3 feature space, however, DDPM aligns closely with held-out real test digits ($\bar{d}_1 = 6.79$ vs.\ $6.55$, gap $\Delta = -0.24$), whereas the VAE shifts dramatically rightward to $\bar{d}_1 = 11.05$ ($\Delta = -4.50$, nearly $1.7\times$ the test baseline), confirming that convolutional perceptual features strongly penalize blurry, superposed strokes.
+    \item \textbf{Latent Overlap Explains Digit-Specific Sharpness:} In Figure~\ref{fig:vae_mnist_train} (right), digits `1' and `0' occupy well-separated outer lobes of $\mathbb{R}^2$, explaining why `1's and `0's appear crisp in Figure~\ref{fig:vae_vs_ddpm_grids} and achieve the closest pixel matches ($d_1 = 2.6$--$2.8$ in Figure~\ref{fig:mnist_nn_compare}, bottom-left). Conversely, random samples drawn from the dense central overlap region decode into ambiguous `5/8/9' blends ($d_1 = 5.8$--$10.4$).
+    \item \textbf{Generalization Without Memorization:} Neither model memorizes training digits ($r = d_1 / d_2 < 0.7$ occurs in only $0.01\%$ of DDPM samples and $0.00\%$ of VAE samples in feature space), while DDPM additionally attains strong likelihood ($1.377$ bpd VLB) and near-exact ODE inversion ($\text{MSE} = 0.000794$).
+\end{enumerate}
+
+\section{Motivation and Fair-Comparison Protocol for GAN Baselines}
+\label{sec:gan_protocol}
+While diffusion models overcome VAE blurring and excel at distribution coverage, their iterative reverse sampling ($100$--$1000$ neural function evaluations, NFE) is orders of magnitude slower than single-step Generative Adversarial Networks (GANs)~\cite{goodfellow2014gan}. Conversely, GANs famously suffer from training instability and \emph{mode collapse}, where the generator produces realistic individual samples while failing to cover the full diversity of the data manifold.
+
+To analyze this fidelity--diversity--speed trade-off rigorously without confounding dataset or evaluation differences, we benchmark two classical GAN baselines on CIFAR-10 ($32 \times 32 \times 3$, 50,000 training images, 10,000 test images) against our linear and cosine DDPM models under a \textbf{strictly matched protocol}:
+\begin{itemize}
+    \item \textbf{Identical Data Preprocessing \& Reference Splits:} All four models train on identical $[-1, 1]$-scaled images with horizontal flipping (\texttt{hflip=True}) and are evaluated via \texttt{torch-fidelity} using 50,000 generated samples against the exact same 50,000-image training cache and 10,000-image held-out test set.
+    \item \textbf{Matched Real-Image Presentation Budget ($25.6\text{M}$ images):} Both DDPM runs (\texttt{cifar10} and \texttt{cifar10\_cosine}) train for $100{,}000$ steps at batch size $256$ ($25.6\text{M}$ image views). Correspondingly, \texttt{cifar10\_dcgan} trains for $200{,}000$ generator steps at batch size $128$ with $n_{\text{dis}} = 1$ ($25.6\text{M}$ real images seen by $D$), and \texttt{cifar10\_sngan} trains for $40{,}000$ generator steps at batch size $128$ with $n_{\text{dis}} = 5$ ($200{,}000$ discriminator steps $\times 128 = 25.6\text{M}$ real images seen by $D$).
+    \item \textbf{Paper-Faithful Capacities \& EMA Evaluation:} Both GAN generators maintain EMA weights ($\text{decay} = 0.9999$) identically to DDPM. Rather than artificially inflating DCGAN/SNGAN channel widths to match the $35.75\text{M}$-parameter time-conditioned U-Net---which destabilizes unregularized GAN discriminators---each GAN baseline follows its published CIFAR-10 capacity ($4.34\text{M}$ total parameters for DCGAN; $5.33\text{M}$ total parameters for SNGAN-ResNet). Note also that for \texttt{cifar10\_cosine}, we re-evaluated the 100k checkpoint in \path{report/gan_setting/} with the Improved DDPM constant-striding and \texttt{clip\_denoised=True} DDIM configuration, lowering Train FID from $7.33$ (Table~\ref{tab:results}) to $5.74$, while \texttt{cifar10} linear stays virtually unchanged at $8.35$.
+\end{itemize}
+
+\section{Formulations and Architectures of the Two GAN Baselines}
+\label{sec:gan_arch}
+Implemented in \path{src/gan.py} and configured in \path{src/config.py}, our two GAN baselines intentionally bracket two ends of adversarial stabilization:
+
+\subsection{Baseline 3: Classical DCGAN with Non-Saturating BCE}
+Following Radford et al.~\cite{radford2015dcgan}, \texttt{cifar10\_dcgan} pairs a strided transposed-convolutional generator $G(z)$ ($3.68\text{M}$ parameters) with a strided convolutional discriminator $D(x)$ ($0.66\text{M}$ parameters), trained with zero-centered Gaussian weight initialization $\mathcal{N}(0, 0.02^2)$, $z \sim \mathcal{N}(0, \mathbf{I}_{128})$, and Adam ($\text{lr}=2\times 10^{-4}$, $\beta_1=0.5$, $\beta_2=0.999$, $n_{\text{dis}}=1$):
+\begin{itemize}
+    \item \textbf{Generator ($G$):} Maps $z \in \mathbb{R}^{128}$ through \texttt{ConvTranspose2d}($4\times 4$, stride $1$, $512\text{ ch}$) and three stride-2 \texttt{ConvTranspose2d} upsampling stages (\texttt{base\_ch=128}, \texttt{ch\_mults=(1,2,4)}, $4\to 8\to 16\to 32$), using \texttt{BatchNorm2d} and \texttt{ReLU} internally and $\tanh$ at the output.
+    \item \textbf{Discriminator ($D$):} Applies three stride-2 \texttt{Conv2d} downsampling stages (\texttt{d\_base\_ch=64}, channels $3 \to 64 \to 128 \to 256$, spatial $32 \to 16 \to 8 \to 4$) with \texttt{BatchNorm2d} (except the input layer) and \texttt{LeakyReLU(0.2)}, followed by a $4\times 4$ linear logit convolution.
+    \item \textbf{Formulation (Non-Saturating Binary Cross-Entropy):} With $\sigma(u) = (1 + e^{-u})^{-1}$ denoting the logistic sigmoid, $D$ and $G$ optimize~\cite{goodfellow2014gan,radford2015dcgan}:
+    \begin{align}
+        \mathcal{L}_D^{\text{DCGAN}} &= -\mathbb{E}_{x \sim p_{\text{data}}}\!\left[\log \sigma(D(x))\right] - \mathbb{E}_{z \sim \mathcal{N}(0,\mathbf{I})}\!\left[\log\!\big(1 - \sigma(D(G(z)))\big)\right], \\
+        \mathcal{L}_G^{\text{DCGAN}} &= -\mathbb{E}_{z \sim \mathcal{N}(0,\mathbf{I})}\!\left[\log \sigma(D(G(z)))\right].
+    \end{align}
+\end{itemize}
+
+\subsection{Baseline 1: SNGAN-ResNet with Spectral Normalization and Hinge Loss}
+Following Miyato et al.~\cite{miyato2018sngan} (Table~4b and Appendix~B.2 for CIFAR-10) and geometric/hinge adversarial training~\cite{lim2017geometric}, \texttt{cifar10\_sngan} replaces plain strided convolutions and BCE with residual blocks, spectral normalization on $D$, and multiple discriminator updates per generator step ($n_{\text{dis}}=5$):
+\begin{itemize}
+    \item \textbf{Generator ($G$, $4.28\text{M}$ params):} Projects $z \in \mathbb{R}^{128}$ to $4\times 4\times 256$, followed by three residual upsampling blocks (\texttt{GenResBlock}, \texttt{base\_ch=256}, \texttt{ch\_mults=(1,1,1)}, nearest-neighbor $2\times$ upsampling, \texttt{BatchNorm2d}, \texttt{ReLU}, and $1\times 1$ skip connections) and final $\text{BN} \to \text{ReLU} \to 3\times 3\text{ Conv} \to \tanh$ (\texttt{sn\_g=False}, no self-attention, matching Miyato et al.\ CIFAR-10 settings; optional SAGAN self-attention~\cite{zhang2019sagan} is supported via \texttt{attn\_resolutions} for higher resolutions).
+    \item \textbf{Discriminator ($D$, $1.05\text{M}$ params):} Four \texttt{DiscResBlock} modules (\texttt{d\_base\_ch=128}, channels $3 \to 128 \to 128 \to 128 \to 128$) downsampling twice via $2\times 2$ average pooling ($32\to 16\to 8$) followed by two $8\times 8$ residual blocks, global sum pooling across spatial locations, and a linear head. Crucially, $D$ omits BatchNorm entirely and applies \textbf{Spectral Normalization} to every linear and convolutional weight matrix $W$:
+    \begin{equation}
+        W_{\text{SN}} := \frac{W}{\sigma(W)}, \qquad \sigma(W) = \max_{\|h\|_2 \le 1} \|W h\|_2 \approx \frac{\|W u\|_2}{\|u\|_2},
+    \end{equation}
+    where the spectral norm $\sigma(W)$ is tracked via 1-step power iteration. Because every \texttt{ReLU} and average-pooling layer is 1-Lipschitz, normalizing every linear operator bounds the global Lipschitz constant $\|D\|_{\text{Lip}} \le 1$ (up to residual skip scaling).
+    \item \textbf{Formulation (Hinge Adversarial Loss):} Trained with Adam ($\text{lr}=2\times 10^{-4}$, $\beta_1=0.0$, $\beta_2=0.9$, 500-step warmup, $n_{\text{dis}}=5$):
+    \begin{align}
+        \mathcal{L}_D^{\text{Hinge}} &= \mathbb{E}_{x \sim p_{\text{data}}}\!\left[\max\big(0,\, 1 - D(x)\big)\right] + \mathbb{E}_{z \sim \mathcal{N}(0,\mathbf{I})}\!\left[\max\big(0,\, 1 + D(G(z))\big)\right], \\
+        \mathcal{L}_G^{\text{Hinge}} &= -\mathbb{E}_{z \sim \mathcal{N}(0,\mathbf{I})}\!\left[D(G(z))\right].
+    \end{align}
+\end{itemize}
+
+\section{Theoretical Causes of Mode Collapse (GAN vs.\ DDPM)}
+\label{sec:mode_collapse_theory}
+Mode collapse---the failure of a generator to capture all modes of $p_{\text{data}}$ despite producing sharp individual samples---arises from four interacting theoretical mechanisms that distinguish DCGAN, SNGAN, and DDPM:
+
+\begin{enumerate}
+    \item \textbf{Divergence Asymmetry (Mode-Seeking vs.\ Mode-Covering):}
+    In standard BCE GANs, the Bayes-optimal discriminator is $D^*(x) = \log\frac{p_{\text{data}}(x)}{p_g(x)}$ in logit space (or $\sigma(D^*(x)) = \frac{p_{\text{data}}(x)}{p_{\text{data}}(x)+p_g(x)}$). While the original minimax generator loss minimizes $2\,D_{\text{JS}}(p_{\text{data}} \,\|\, p_g) - \log 4$, Arjovsky and Bottou~\cite{arjovsky2017towards} proved that the widely used \emph{non-saturating} generator objective $\mathcal{L}_G^{\text{DCGAN}}$ actually corresponds at $D = D^*$ to:
+    \begin{equation}
+        \mathcal{L}_G^{\text{DCGAN}}(D^*) = D_{\text{KL}}\!\left(p_g \,\|\, p_{\text{data}}\right) - 2\,D_{\text{JS}}\!\left(p_{\text{data}} \,\|\, p_g\right) + \text{const}.
+    \end{equation}
+    The reverse KL term $D_{\text{KL}}(p_g \,\|\, p_{\text{data}}) = \int p_g(x)\log\frac{p_g(x)}{p_{\text{data}}(x)}\,dx$ is strongly \textbf{mode-seeking}: placing probability mass $p_g(x) > 0$ where $p_{\text{data}}(x) \approx 0$ (producing unrealistic images) incurs an unbounded penalty, whereas assigning $p_g(x) \approx 0$ on entire real modes where $p_{\text{data}}(x) > 0$ incurs near-zero penalty ($0 \log 0 = 0$). Thus, $G$ prefers collapsing onto a narrow subset of high-density prototypes (yielding high \emph{Precision}, low \emph{Recall}). By contrast, DDPM optimizes a variational upper bound on the negative log-likelihood $-\mathbb{E}_{x_0 \sim p_{\text{data}}}[\log p_\theta(x_0)]$ (Section~\ref{sec:ddpm_loss}), equivalent to minimizing forward KL $D_{\text{KL}}(p_{\text{data}} \,\|\, p_\theta)$: every real training datum $x_0$ contributes directly to $\mathcal{L}_{\text{simple}}$, forcing \textbf{mode-covering} behavior across the entire support of $p_{\text{data}}$.
+
+    \item \textbf{Disjoint Manifolds and Discriminator Overconfidence in DCGAN:}
+    Natural $32\times 32$ images lie on a low-dimensional manifold embedded in $\mathbb{R}^{3072}$, so $\text{supp}(p_{\text{data}})$ and $\text{supp}(p_g)$ are typically disjoint or intersect on measure-zero sets early in training~\cite{arjovsky2017towards}. Without a Lipschitz constraint on $D$, an unregularized DCGAN discriminator easily separates real and fake samples with near-perfect confidence ($\mathcal{L}_D \to 0$, $D(G(z)) \ll 0$). When $D$ saturates, the non-saturating BCE gradient $\nabla_\theta \mathcal{L}_G^{\text{DCGAN}}$ exhibits exploding variance and points arbitrarily toward whichever few local regions of $\mathbb{R}^{3072}$ currently fool $D$, accelerating oscillation and mode dropping~\cite{salimans2016improved,arjovsky2017towards}.
+
+    \item \textbf{BatchNorm Minibatch Coupling and Single-Step Ratio ($n_{\text{dis}}=1$) in DCGAN:}
+    DCGAN uses \texttt{BatchNorm2d} inside $D$, which couples activations across samples in the same minibatch. Consequently, $D$ can detect fake batches by batch-level variance/mean statistics rather than per-image realism, while $n_{\text{dis}}=1$ prevents $D$ from tracking rapid shifts in $G(z)$, encouraging $G$ to chase narrow transient loopholes in $D$~\cite{salimans2016improved}.
+
+    \item \textbf{Why SNGAN Stabilizes Training Yet Still Trails DDPM in Recall:}
+    Spectral Normalization bounds $\|\nabla_x D(x)\|_2 \le 1$ everywhere, preventing $D$ from creating infinitely steep decision boundaries around isolated modes and maintaining smooth, informative gradients across the manifold---closely related to Integral Probability Metrics and Wasserstein-1 critics~\cite{miyato2018sngan}. Removing BatchNorm from $D$, pairing with margin-based Hinge loss (which stops penalizing samples once $|D(x)| \ge 1$), and taking $n_{\text{dis}}=5$ updates per $G$ step keeps $D$ near equilibrium. Nevertheless, a GAN generator remains a \emph{single-step deterministic pushforward} $x = G(z)$ mapping a unimodal Gaussian $\mathcal{N}(0, \mathbf{I}_{128})$ to a complex multi-class distribution. Continuous maps cannot easily tear a connected latent space across disconnected image classes without compressing density into thin bridges, leaving SNGAN with higher Precision than DDPM but substantially lower Recall. Iterative score-based diffusion circumvents this topological bottleneck by transporting probability mass gradually over $S$ continuous denoising/ODE steps.
+\end{enumerate}
+
+\section{Quantitative and Visual Comparison on CIFAR-10}
+\label{sec:gan_results}
+
+\subsection{Diagnostics Beyond FID: Fidelity, Coverage, and Memorization}
+Because FID~\cite{heusel2017fid} and Inception Score~\cite{salimans2016improved} collapse fidelity and diversity into scalar summaries (and FID assumes Gaussian feature statistics), we evaluate all four CIFAR-10 runs in \path{src/metrics.py} using a comprehensive diagnostic suite on 2048-dimensional Inception-v3 features:
+\begin{itemize}
+    \item \textbf{Unbiased Distance \& Precision/Recall:} Kernel Inception Distance (KID)~\cite{binkowski2018kid} as an unbiased MMD estimator; \emph{Precision} (fraction of generated samples falling inside $k$-NN manifolds of real images, measuring sample fidelity) and \emph{Recall} (fraction of real images falling inside $k$-NN manifolds of generated samples, measuring mode coverage)~\cite{kynkaanniemi2019pr}.
+    \item \textbf{Density, Coverage, and $K$-Mode Divergence:} Naeem et al.'s \emph{Density} and \emph{Coverage} ($k=5$)~\cite{naeem2020dc}, which are less sensitive to outlier real manifolds than Precision/Recall; $K$-means clustering ($K \in \{20, 100\}$) fit on real features to measure fraction of occupied modes, normalized entropy $H(p_{\text{gen}}) / \ln K$, and mode divergence $D_{\text{KL}}(p_{\text{gen}} \,\|\, p_{\text{real}})$; plus pairwise feature $L_2$ diversity ratio.
+    \item \textbf{$L_2$ Nearest-Neighbor Memorization Check:} On 5,000 generated samples against all 50,000 training images (horizontal-flip-invariant), we measure the 1-NN distance $d_1$ and 1-NN/2-NN distance ratio $r = d_1 / d_2$ in both $[0,1]^{3072}$ pixel space and Inception-v3 feature space, calibrated against 5,000 held-out real test images ($\Delta = \bar{d}_{1,\text{test}} - \bar{d}_{1,\text{gen}}$, where $\Delta \le 0$ confirms generated samples are no closer to training data than unseen test images).
+\end{itemize}
+
+\subsection{Main Quantitative Results}
+Tables~\ref{tab:gan_vs_ddpm} and~\ref{tab:l2_mem} and Figure~\ref{fig:cifar10_gan_compare} present the exact fair comparison across all four models at $25.6\text{M}$ real-image presentations.
+
+\begin{table}[H]
+    \centering
+    \caption{Fair comparison of DDPM (DDIM 100 steps, $\eta=0.0$) vs.\ GAN baselines on CIFAR-10 at an equal $25.6\text{M}$ training image budget (50,000 generated samples vs.\ 50,000 train / 10,000 test images). \texttt{cifar10\_cosine} reflects the \texttt{report/gan\_setting/} re-evaluation using Improved DDPM constant striding and \texttt{clip\_denoised=True}.}
+    \label{tab:gan_vs_ddpm}
+    \footnotesize
+    \setlength{\tabcolsep}{3.2pt}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lccccccccccc}
+        \toprule
+        \textbf{Model} & \textbf{Params} & \textbf{NFE} & \textbf{img/s} & \textbf{Train FID $\downarrow$} & \textbf{Test FID $\downarrow$} & \textbf{IS $\uparrow$} & \textbf{KID ($\times 10^{-3}$) $\downarrow$} & \textbf{Prec. $\uparrow$} & \textbf{Recall $\uparrow$} & \textbf{Cov. ($k=5$) $\uparrow$} & \textbf{Mode KL$_{100}$ $\downarrow$} \\
+        \midrule
+        \texttt{cifar10\_cosine} & 35.75M & 100 & 26.4 & \textbf{5.74} & \textbf{7.79} & \textbf{8.90 $\pm$ 0.14} & \textbf{4.53} & 0.660 & \textbf{0.589} & \textbf{0.875} & \textbf{0.065} \\
+        \texttt{cifar10} (linear) & 35.75M & 100 & 26.4 & 8.35 & 10.38 & 8.41 $\pm$ 0.07 & 7.17 & 0.655 & 0.556 & 0.828 & 0.108 \\
+        \texttt{cifar10\_sngan} & 4.28M / 1.05M & 1 & 1512.9 & 15.35 & 17.56 & 8.08 $\pm$ 0.09 & 10.08 & 0.741 & 0.340 & 0.646 & 0.295 \\
+        \texttt{cifar10\_dcgan} & 3.68M / 0.66M & 1 & \textbf{3311.9} & 24.83 & 27.01 & 7.11 $\pm$ 0.09 & 16.98 & \textbf{0.807} & 0.151 & 0.443 & 0.492 \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
+
+\begin{table}[H]
+    \centering
+    \caption{Pixel-space ($[0,1]^{3072}$) and Inception-v3 feature-space $L_2$ nearest-neighbor memorization diagnostics (5,000 generated vs.\ 50,000 training images, flip-invariant; real test baseline $\bar{d}_{1,\text{pixel}} = 9.07$, $\bar{d}_{1,\text{feat}} = 11.80$).}
+    \label{tab:l2_mem}
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lcccccccc}
+        \toprule
+        \textbf{Model} & \textbf{Pixel $\bar{d}_1$} & \textbf{Pixel $p_{05}$} & \textbf{Pixel $\Delta_{\text{test-gen}}$} & \textbf{Pixel $r < 0.7$} & \textbf{Feat $\bar{d}_1$} & \textbf{Feat $p_{05}$} & \textbf{Feat $\Delta_{\text{test-gen}}$} & \textbf{Feat $r < 0.7$} \\
+        \midrule
+        \texttt{cifar10\_cosine} & 9.67 & 6.03 & $-0.60$ & 0.04\% & 12.45 & 8.35 & $-0.66$ & 0.00\% \\
+        \texttt{cifar10} (linear) & 9.78 & 6.22 & $-0.71$ & 0.02\% & 12.58 & 8.41 & $-0.79$ & 0.00\% \\
+        \texttt{cifar10\_sngan} & 8.19 & 5.12 & $+0.89$ & 0.00\% & 13.44 & 9.55 & $-1.64$ & 0.00\% \\
+        \texttt{cifar10\_dcgan} & 6.87 & 4.47 & $+2.21$ & 0.02\% & 14.00 & 10.51 & $-2.21$ & 0.00\% \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/cifar10_gan_vs_ddpm_compare.png}
+    \caption{Equal-budget ($25.6\text{M}$ real images) comparison on CIFAR-10 across DDPM-Cosine, DDPM-Linear, SNGAN-ResNet, and DCGAN: (a) Precision vs.\ Recall trade-off with $F_1$ iso-contours, (b) Recall, Coverage ($k=5$), and $K=100$ Mode KL divergence, and (c) Train FID trajectories against real images seen.}
+    \label{fig:cifar10_gan_compare}
+\end{figure}
+
+\subsection{Empirical Analysis of Optimization, Mode Collapse, and Memorization}
+Comparing the metrics in Tables~\ref{tab:gan_vs_ddpm}--\ref{tab:l2_mem} with the training dynamics (Figure~\ref{fig:gan_losses_prc}) and visual grids (Figures~\ref{fig:gan_grids}--\ref{fig:gan_slerp}) reveals exact empirical signatures of the theoretical mechanisms in Section~\ref{sec:mode_collapse_theory}:
+
+\begin{enumerate}
+    \item \textbf{DCGAN Exhibits Classic Precision-High / Recall-Collapsed Mode Collapse:}
+    Surprisingly, \texttt{cifar10\_dcgan} achieves the \emph{highest Precision} of all four models ($0.807$ against train, $0.836$ against test)---higher than SNGAN ($0.741$) and both DDPM models ($0.655$--$0.660$)---yet suffers catastrophic \textbf{Recall collapse at $0.151$} ($F_1 = 0.254$, Coverage $= 0.443$, Mode KL$_{100} = 0.492$, FID $= 24.83$). This matches the reverse-KL prediction directly: DCGAN concentrates probability mass onto a small, conservative set of sharp/prototypical textures inside the real manifold (maximizing Precision) while abandoning roughly $85\%$ of the real data support. Figure~\ref{fig:gan_losses_prc} (top-left) confirms why: after step 10k, DCGAN's discriminator loss $\mathcal{L}_D$ decays steadily toward $0.17$ with sharp instability spikes while $\mathcal{L}_G$ diverges monotonically from $1.76$ (20k) to $4.36$ (200k), trapping Recall near $0.15$--$0.18$ throughout all 200k steps (top-right).
+
+    \item \textbf{Why Cluster Hit-Rate Alone Is Misleading Without Recall and Mode KL:}
+    Even collapsed DCGAN hits $98\%$ of $K=100$ $k$-means clusters ($\text{modes\_covered}_{100} = 0.98$, shared with SNGAN and DDPM-Cosine) and exhibits a pairwise feature diversity ratio of $1.031$ ($\approx 1.00$ for DDPM). Coarse cluster hit-rate only checks whether $\ge 1$ generated sample falls in each Voronoi cell, missing severe probability skew across clusters and intra-mode collapse. In contrast, \textbf{Mode KL$_{100}$} ($0.492$ for DCGAN $\to 0.295$ for SNGAN $\to 0.108$ for DDPM-Linear $\to 0.065$ for DDPM-Cosine), \textbf{Normalized Entropy$_{100}$} ($0.899 \to 0.934 \to 0.966 \to 0.976$), and \textbf{Recall} ($0.151 \to 0.340 \to 0.556 \to 0.589$) cleanly separate mode-collapsed, stabilized-GAN, and mode-covering diffusion distributions. (Note also in Figure~\ref{fig:gan_losses_prc}, right column, that \texttt{Coverage (k=5)} rises at the final step because intermediate checkpoints evaluate $10{,}000$ generated samples against $50{,}000$ real balls whereas the final evaluation draws $50{,}000$ samples, increasing hit probability across fixed real neighborhoods; \texttt{Recall} does not suffer from this sample-count artifact.)
+
+    \item \textbf{Spectral Normalization + Hinge Loss + $n_{\text{dis}}=5$ Restores Adversarial Equilibrium:}
+    In Figure~\ref{fig:gan_losses_prc} (bottom-left), \texttt{cifar10\_sngan} displays a textbook bounded equilibrium: $\mathcal{L}_D$ declines smoothly from $1.79$ to $1.32$ without collapsing to zero, while $\mathcal{L}_G$ remains stable around $0.45$--$0.59$ across all 40k steps. Consequently, SNGAN more than \textbf{doubles Recall} ($0.151 \to 0.340$), slashes FID by $9.5$ points ($24.83 \to 15.35$), boosts IS from $7.11$ to $8.08$, and reduces Mode KL$_{100}$ by $40\%$ ($0.492 \to 0.295$).
+
+    \item \textbf{DDPM Dominates Diversity and FID, GANs Dominate Speed:}
+    Within the exact same $25.6\text{M}$-image budget, \texttt{cifar10\_cosine} achieves the best FID ($5.74$), KID ($4.53\times 10^{-3}$), IS ($8.90$), Recall ($0.589$), Coverage ($0.875$), and Mode KL$_{100}$ ($0.065$), outperforming SNGAN by $9.6$ FID points and $+0.249$ Recall. Conversely, SNGAN and DCGAN synthesize 50,000 images in $33.05\text{ s}$ ($1{,}512.9\text{ img/s}$) and $15.10\text{ s}$ ($3{,}311.9\text{ img/s}$) respectively---representing a \textbf{$57.4\times$ to $125.6\times$ inference speedup} over 100-step DDIM ($1{,}896\text{ s}$, $26.4\text{ img/s}$).
+
+    \item \textbf{Zero Memorization Confirmed by Pixel and Feature $L_2$ Nearest Neighbors:}
+    Table~\ref{tab:l2_mem} and Figure~\ref{fig:ddpm_nn} verify that neither DDPM nor the GAN baselines memorize CIFAR-10 training images: the fraction of samples with $d_1/d_2 < 0.7$ is $\le 0.04\%$ in pixel space and $0.00\%$ in Inception feature space across all four models. For DDPM linear and cosine, both pixel and feature $\bar{d}_1$ exceed the held-out real test baseline ($\Delta < 0$). Interestingly, DCGAN exhibits a smaller pixel $\bar{d}_1$ ($6.87$ vs.\ test $9.07$, $\Delta = +2.21$) alongside a much \emph{larger} Inception feature $\bar{d}_1$ ($14.00$ vs.\ test $11.80$, $\Delta = -2.21$): because Euclidean distance in pixel space favors low-contrast, smoothed blobs over sharp high-frequency details, collapsed/blurred DCGAN prototypes sit artificially close to average training images in raw pixels while remaining perceptually distant in Inception feature space.
+
+    \item \textbf{Qualitative Grids and Latent-Space Topology:}
+    Figure~\ref{fig:gan_grids} shows recognizable vehicles and animals from both GANs, with SNGAN displaying sharper object silhouettes and fewer painterly smearing artifacts than DCGAN. More revealingly, Figure~\ref{fig:gan_slerp} exposes the latent-manifold difference: SNGAN's 2D SLERP grid smoothly transitions between distinct semantic classes (dark car $\to$ white truck/ship $\to$ cat/dog), whereas DCGAN's 2D SLERP grid exhibits near-static, locally collapsed variations across most of the latent plane.
+\end{enumerate}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.49\textwidth]{figures/cifar10_dcgan_loss.png}
+    \hfill
+    \includegraphics[width=0.49\textwidth]{figures/cifar10_dcgan_prc_curve.png} \\[0.35cm]
+    \includegraphics[width=0.49\textwidth]{figures/cifar10_sngan_loss.png}
+    \hfill
+    \includegraphics[width=0.49\textwidth]{figures/cifar10_sngan_prc_curve.png}
+    \caption{Adversarial loss dynamics (left) and Precision/Recall/Coverage trajectories (right) on CIFAR-10: DCGAN (top row, 200k steps) exhibits discriminator collapse ($\mathcal{L}_D \to 0.17$, $\mathcal{L}_G \to 4.36$) and stagnant Recall ($\approx 0.15$--$0.18$), whereas SNGAN-ResNet (bottom row, 40k steps, $n_{\text{dis}}=5$) maintains balanced hinge equilibrium ($\mathcal{L}_D \approx 1.32$, $\mathcal{L}_G \approx 0.54$) and steadily doubles Recall ($0.23 \to 0.34$--$0.39$).}
+    \label{fig:gan_losses_prc}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.47\textwidth]{figures/grid_cifar10_dcgan_200000_gan.png}
+    \hfill
+    \includegraphics[width=0.47\textwidth]{figures/grid_cifar10_sngan_40000_gan.png}
+    \caption{Single-step ($\text{NFE}=1$) generated $8\times 8$ sample grids on CIFAR-10 at $25.6\text{M}$ real images seen: DCGAN at 200k steps (left, FID $24.83$) vs.\ SNGAN-ResNet at 40k steps (right, FID $15.35$).}
+    \label{fig:gan_grids}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.47\textwidth]{figures/slerp_grid_cifar10_dcgan_200000.png}
+    \hfill
+    \includegraphics[width=0.47\textwidth]{figures/slerp_grid_cifar10_sngan_40000.png}
+    \caption{2D SLERP latent-space interpolation grids ($8\times 8$) for GAN baselines: DCGAN at 200k steps (left) collapses toward minimal visual change across broad latent regions, whereas SNGAN-ResNet at 40k steps (right) traverses distinct object categories smoothly.}
+    \label{fig:gan_slerp}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.47\textwidth]{figures/nn_hist_inception_feature_cifar10_100000.png}
+    \hfill
+    \includegraphics[width=0.51\textwidth]{figures/nn_strip_inception_feature_ddpm_cifar10_100000.png}
+    \caption{Generalization vs.\ memorization check on CIFAR-10 (\texttt{cifar10} DDPM 100k, Inception-v3 feature space): distribution of 1-NN training distances $d_1$ compared against held-out real test images (left), and 5 closest plus 5 random generated samples paired beneath with their nearest training images (right), confirming novel synthesis without copying.}
+    \label{fig:ddpm_nn}
+\end{figure}
+
+% -------------------- CHAPTER 6 --------------------
 \chapter{CONCLUSION}
 
 \section{Conclusion}
-In this project, our team successfully designed, implemented, and evaluated a complete DDPM and DDIM image generation pipeline in PyTorch. Moving beyond an initial MNIST prototype, the unified framework supports automated dataset caching, a PixelCNN++-style U-Net with self-attention, linear and cosine noise schedules, distributed mixed-precision training, and rigorous quantitative evaluation.
+In this project, our team successfully designed, implemented, and evaluated a complete DDPM and DDIM image generation pipeline in PyTorch, together with VAE and GAN baselines for controlled comparative analysis across generative families. Moving beyond an initial MNIST prototype, the unified framework supports automated dataset caching, a PixelCNN++-style U-Net with self-attention, linear and cosine noise schedules, SNGAN-ResNet and DCGAN implementations, distributed mixed-precision training, and rigorous quantitative evaluation.
 
-Experimental results across five datasets confirm that DDPM/DDIM reliably generates sharp samples on grayscale digits (MNIST FID $2.31$, Fashion-MNIST FID $3.05$), natural objects (CIFAR-10 cosine FID $7.33$, IS $8.93$), human faces (CelebA-64 cosine Train FID $4.61$), and indoor scenes (Bedroom-64 linear Train FID $5.32$). Our direct comparison between linear and cosine schedules highlights that while cosine scheduling consistently improves VLB likelihood and rate-distortion RMSE, linear scheduling converges faster in early training and retains stronger perceptual FID and ODE reconstruction fidelity on structurally complex scenes such as LSUN Bedroom-64 within a 200k-step budget.
+Experimental results across five datasets confirm that DDPM/DDIM reliably generates sharp samples on grayscale digits (MNIST FID $2.31$, Fashion-MNIST FID $3.05$), natural objects (CIFAR-10 cosine FID $7.33$ pre-fix and $5.74$ under updated constant-stride clipped DDIM, IS $8.90$--$8.93$), human faces (CelebA-64 cosine Train FID $4.61$), and indoor scenes (Bedroom-64 linear Train FID $5.32$). On MNIST, comparing against our $0.200\text{M}$-parameter 2D-latent Convolutional VAE illustrates the likelihood bottleneck trade-off: while VAE avoids memorization and reconstructs separated digits (`0', `1'), overlapping latent regions and pixel-wise BCE averaging cause visible stroke blur that pushes Inception feature 1-NN distance to $11.05$ versus $6.79$ for DDPM ($6.55$ real test). On CIFAR-10 under an equal $25.6\text{M}$-image budget, our GAN comparison highlights the fidelity--diversity--speed trade-off: DCGAN achieves high Precision ($0.807$) and $125.6\times$ faster sampling than 100-step DDIM, yet suffers severe mode collapse (Recall $0.151$, FID $24.83$) due to reverse-KL mode-seeking dynamics, BatchNorm coupling, and discriminator overconfidence ($\mathcal{L}_D \to 0.17$). Spectral Normalization, Hinge loss, and $n_{\text{dis}}=5$ in SNGAN-ResNet stabilize adversarial training and double Recall ($0.340$, FID $15.35$) while preserving a $57.4\times$ inference speedup, whereas DDPM-Cosine attains the highest mode coverage (Recall $0.589$, Coverage $0.875$, Mode KL $0.065$) and perceptual quality (FID $5.74$) without training-set memorization.
 
 \section{Future Work}
 In future iterations of this work, the project can be extended in several directions:
 \begin{itemize}
-    \item \textbf{Full Training Budgets \& High-Resolution Scaling:} Extend CIFAR-10, CelebA-64, and Bedroom-64 runs from 100k--200k steps to the full 500k--800k/2.4M-step schedules, and execute the $256 \times 256$ presets (\texttt{celeba\_hq}, \texttt{bedroom}).
-    \item \textbf{Memorization \& Diversity Diagnostics:} Complement FID with Precision/Recall (or Density/Coverage) and nearest-neighbor $L_2$ / feature memorization checks to verify generalization beyond training-set recall.
-    \item \textbf{Fair GAN Baselines:} Benchmark against capacity- and data-matched GAN baselines (e.g., SNGAN-ResNet or StyleGAN2-lite on CelebA-64 and Bedroom-64 under identical preprocessing and \texttt{torch-fidelity} evaluation) to directly compare generation quality against single-step inference speed.
-    \item \textbf{Learned Reverse Variances \& Conditional Generation:} Parameterize $\Sigma_\theta(x_t, t)$ as in Improved DDPM to jointly optimize VLB likelihood and FID, and incorporate class conditioning or Classifier-Free Guidance (CFG) in pixel or latent space.
+    \item \textbf{Full Training Budgets \& High-Resolution Scaling:} Extend CIFAR-10, CelebA-64, and Bedroom-64 runs from 100k--200k steps to the full 500k--800k/2.4M-step schedules, and execute the $256 \times 256$ presets (\texttt{celeba\_hq}, \texttt{bedroom}, and \texttt{celeba\_hq\_sngan}/\texttt{bedroom\_sngan}).
+    \item \textbf{GAN Extensions with Self-Attention \& Higher Resolutions:} Evaluate SAGAN~\cite{zhang2019sagan} self-attention on $64 \times 64$ datasets (\texttt{celeba64\_sngan}, \texttt{bedroom64\_sngan}) to examine whether GAN mode collapse intensifies on multi-structure indoor scenes compared with aligned faces.
+    \item \textbf{Learned Reverse Variances \& Conditional Generation:} Parameterize $\Sigma_\theta(x_t, t)$ as in Improved DDPM~\cite{nichol2021improved} to jointly optimize VLB likelihood and FID, and incorporate class conditioning or Classifier-Free Guidance (CFG) in pixel or latent space.
 \end{itemize}
 
-\begin{thebibliography}{9}
-\bibitem{ho2020ddpm}
-J.~Ho, A.~Jain, and P.~Abbeel,
-``Denoising Diffusion Probabilistic Models,''
-in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2020.
-
-\bibitem{song2020ddim}
-J.~Song, C.~Meng, and S.~Ermon,
-``Denoising Diffusion Implicit Models,''
-in \textit{International Conference on Learning Representations (ICLR)}, 2021.
-
-\bibitem{nichol2021improved}
-A.~Q.~Nichol and P.~Dhariwal,
-``Improved Denoising Diffusion Probabilistic Models,''
-in \textit{International Conference on Machine Learning (ICML)}, 2021.
-
-\bibitem{song2020score}
-Y.~Song, J.~Sohl-Dickstein, D.~P.~Kingma, A.~Kumar, S.~Ermon, and B.~Poole,
-``Score-Based Generative Modeling through Stochastic Differential Equations,''
-in \textit{International Conference on Learning Representations (ICLR)}, 2021.
-\end{thebibliography}
+\addcontentsline{toc}{chapter}{BIBLIOGRAPHY}
+\bibliographystyle{ieeetr}
+\bibliography{references}
 
 \end{document}

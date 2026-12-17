@@ -30,3 +30,15 @@ build/
 results/
 *.pt
 .venv/
+
+# LaTeX intermediate build artifacts
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.out
+*.synctex.gz
+*.toc
+reports/main.log
+.licenses/
