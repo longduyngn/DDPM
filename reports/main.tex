@@ -75,7 +75,7 @@ In recent years, deep generative models have emerged as a central research area 
 
 This report presents our team's end-to-end PyTorch implementation and experimental study of DDPM and DDIM, expanding from an initial MNIST prototype into a modular, multi-dataset training and evaluation framework. We implement the PixelCNN++-style U-Net backbone, both linear and cosine noise schedules, distributed mixed-precision training, and a comprehensive evaluation suite covering Fr\'echet Inception Distance (FID), Inception Score (IS), Kernel Inception Distance (KID), Precision/Recall, Density/Coverage, Variational Lower Bound (VLB) negative log-likelihood, Rate-Distortion curves, DDIM ODE reconstruction error, nearest-neighbor $L_2$ memorization diagnostics, and Spherical Linear Interpolation (SLERP). Experiments are conducted across MNIST, Fashion-MNIST, CIFAR-10, CelebA-64, and LSUN Bedroom-64, alongside a Convolutional Variational Autoencoder (VAE) comparison on MNIST and a data-budget-matched CIFAR-10 comparison against Spectral-Norm ResNet GAN (SNGAN) and DCGAN baselines to analyze likelihood blurring and adversarial mode collapse both theoretically and empirically.
 
-We would like to express our sincere gratitude to our supervisor, Tran Duc Duy, for his dedicated guidance and feedback throughout this course.
+We would like to express our sincere gratitude to our supervisor, Tran Van Dang, for his dedicated guidance and feedback throughout this course.
 
 \tableofcontents
 \clearpage
@@ -132,6 +132,29 @@ where
     \label{eq:posterior_params}
 \end{equation}
 
+\begin{proposition}[Closed-Form Forward Posterior]
+For any $t \ge 1$, the conditional posterior $q(x_{t-1} \mid x_t, x_0)$ is Gaussian with parameters~\eqref{eq:posterior_params}.
+\end{proposition}
+\begin{proof}
+By the Markov property of the forward chain, $q(x_t \mid x_{t-1}, x_0) = q(x_t \mid x_{t-1})$. Applying Bayes' rule gives
+\begin{equation*}
+    q(x_{t-1} \mid x_t, x_0) \propto q(x_t \mid x_{t-1})\, q(x_{t-1} \mid x_0).
+\end{equation*}
+Both factors are isotropic Gaussians, so the log-density in $x_{t-1}$ is quadratic:
+\begin{align*}
+    \log q(x_{t-1} \mid x_t, x_0)
+    &= -\frac{1}{2}\left(\frac{\|x_t - \sqrt{\alpha_t}\,x_{t-1}\|_2^2}{\beta_t} + \frac{\|x_{t-1} - \sqrt{\bar{\alpha}_{t-1}}\,x_0\|_2^2}{1 - \bar{\alpha}_{t-1}}\right) + \text{const} \\
+    &= -\frac{1}{2}\Bigg[\left(\frac{\alpha_t}{\beta_t} + \frac{1}{1 - \bar{\alpha}_{t-1}}\right)\|x_{t-1}\|_2^2 \\
+    &\qquad\qquad - 2\left(\frac{\sqrt{\alpha_t}}{\beta_t}\,x_t + \frac{\sqrt{\bar{\alpha}_{t-1}}}{1 - \bar{\alpha}_{t-1}}\,x_0\right)^{\!\top} x_{t-1}\Bigg] + \text{const}.
+\end{align*}
+Using $\beta_t + \alpha_t(1 - \bar{\alpha}_{t-1}) = (1 - \alpha_t) + \alpha_t - \bar{\alpha}_t = 1 - \bar{\alpha}_t$, the inverse variance simplifies to
+\begin{equation*}
+    \frac{1}{\tilde{\beta}_t} = \frac{\alpha_t}{\beta_t} + \frac{1}{1 - \bar{\alpha}_{t-1}} = \frac{1 - \bar{\alpha}_t}{\beta_t(1 - \bar{\alpha}_{t-1})}
+    \implies \tilde{\beta}_t = \frac{1 - \bar{\alpha}_{t-1}}{1 - \bar{\alpha}_t}\,\beta_t.
+\end{equation*}
+Completing the square yields $\tilde{\mu}_t(x_t, x_0) = \tilde{\beta}_t\left(\frac{\sqrt{\alpha_t}}{\beta_t}\,x_t + \frac{\sqrt{\bar{\alpha}_{t-1}}}{1 - \bar{\alpha}_{t-1}}\,x_0\right)$, which matches~\eqref{eq:posterior_params}.
+\end{proof}
+
 \section{Noise Schedules}
 The schedule $\beta_t$ governs the Signal-to-Noise Ratio $\text{SNR}(t) = \frac{\bar{\alpha}_t}{1 - \bar{\alpha}_t}$ over $T = 1000$ steps. Two schedules are studied in this project:
 \begin{itemize}
@@ -174,11 +197,72 @@ For optimization, rather than directly minimizing the Variational Lower Bound (V
         &+ \sum_{t=2}^{T} \underbrace{D_{\text{KL}}\big(q(x_{t-1} \mid x_t, x_0) \,\|\, p_\theta(x_{t-1} \mid x_t)\big)}_{L_{t-1}} \\
         &+ \underbrace{\big(-\log p_\theta(x_0 \mid x_1)\big)}_{L_0},
     \end{aligned}
+    \label{eq:vlb}
 \end{equation}
 we train with the unweighted simplified MSE objective (DDPM Algorithm~1):
 \begin{equation}
     \mathcal{L}_{\text{simple}}(\theta) = \mathbb{E}_{t \sim \mathcal{U}\{1,\dots,T\},\, x_0,\, \epsilon \sim \mathcal{N}(0,\mathbf{I})}\left[ \|\epsilon - \epsilon_\theta(x_t, t)\|^2 \right].
+    \label{eq:l_simple}
 \end{equation}
+Below we establish the two key derivations connecting the negative log-likelihood, $\mathcal{L}_{\text{VLB}}$, and $\mathcal{L}_{\text{simple}}$.
+
+\begin{theorem}[Variational Upper Bound Decomposition {\cite[Eq.~5 \& Appendix~A]{ho2020ddpm}}]
+For any data point $x_0$, the negative log-likelihood $-\log p_\theta(x_0)$ is upper-bounded by $\mathbb{E}_{q}[\mathcal{L}_{\text{VLB}}]$ in~\eqref{eq:vlb}.
+\end{theorem}
+\begin{proof}
+By Jensen's inequality (equivalently, non-negativity of $D_{\text{KL}}\big(q(x_{1:T} \mid x_0)\,\|\,p_\theta(x_{1:T} \mid x_0)\big) \ge 0$),
+\begin{align*}
+    -\log p_\theta(x_0)
+    &= -\log \int p_\theta(x_{0:T})\,dx_{1:T}
+    = -\log \mathbb{E}_{q(x_{1:T}\mid x_0)}\!\left[\frac{p_\theta(x_{0:T})}{q(x_{1:T}\mid x_0)}\right] \\
+    &\le \mathbb{E}_{q(x_{1:T}\mid x_0)}\!\left[-\log \frac{p_\theta(x_{0:T})}{q(x_{1:T}\mid x_0)}\right].
+\end{align*}
+Expanding the joint distributions $p_\theta(x_{0:T}) = p(x_T)\prod_{t=1}^T p_\theta(x_{t-1}\mid x_t)$ and $q(x_{1:T}\mid x_0) = \prod_{t=1}^T q(x_t\mid x_{t-1})$ yields
+\begin{equation*}
+    \mathbb{E}_q\!\left[-\log p(x_T) - \sum_{t=2}^{T} \log \frac{p_\theta(x_{t-1}\mid x_t)}{q(x_t\mid x_{t-1})} - \log \frac{p_\theta(x_0\mid x_1)}{q(x_1\mid x_0)}\right].
+\end{equation*}
+For every $t \ge 2$, the forward Markov property and Bayes' rule give
+\begin{equation*}
+    q(x_t\mid x_{t-1}) = q(x_t\mid x_{t-1}, x_0) = \frac{q(x_{t-1}\mid x_t, x_0)\, q(x_t\mid x_0)}{q(x_{t-1}\mid x_0)}.
+\end{equation*}
+Substituting this identity into the sum from $t = 2$ to $T$ produces a telescoping sum $\sum_{t=2}^T \log \frac{q(x_t\mid x_0)}{q(x_{t-1}\mid x_0)} = \log q(x_T\mid x_0) - \log q(x_1\mid x_0)$, where $-\log q(x_1\mid x_0)$ cancels identically with $+\log q(x_1\mid x_0)$ from the $t=1$ term:
+\begin{align*}
+    \mathbb{E}_q\!\left[-\log \frac{p_\theta(x_{0:T})}{q(x_{1:T}\mid x_0)}\right]
+    &= \mathbb{E}_q\!\left[\log \frac{q(x_T\mid x_0)}{p(x_T)} + \sum_{t=2}^{T} \log \frac{q(x_{t-1}\mid x_t, x_0)}{p_\theta(x_{t-1}\mid x_t)} - \log p_\theta(x_0\mid x_1)\right] \\
+    &= \mathbb{E}_q\!\Bigg[D_{\text{KL}}\big(q(x_T\mid x_0)\,\|\,p(x_T)\big) \\
+    &\qquad\quad + \sum_{t=2}^{T} D_{\text{KL}}\big(q(x_{t-1}\mid x_t, x_0)\,\|\,p_\theta(x_{t-1}\mid x_t)\big) - \log p_\theta(x_0\mid x_1)\Bigg],
+\end{align*}
+which completes the derivation of~\eqref{eq:vlb}.
+\end{proof}
+
+\begin{proposition}[Derivation of the $\epsilon$-MSE Objective from Gaussian KL {\cite[Eqs.~8--14]{ho2020ddpm}}]
+With fixed isotropic reverse variance $\Sigma_\theta(x_t, t) = \sigma_t^2 \mathbf{I}$, each denoising KL term $L_{t-1}$ ($t \ge 2$) reduces directly to a weighted squared error on the injected Gaussian noise $\epsilon$:
+\begin{equation}
+    L_{t-1} = \mathbb{E}_{x_0, \epsilon}\!\left[\frac{\beta_t^2}{2\sigma_t^2\,\alpha_t\,(1 - \bar{\alpha}_t)}\,\big\|\epsilon - \epsilon_\theta(\sqrt{\bar{\alpha}_t}\,x_0 + \sqrt{1 - \bar{\alpha}_t}\,\epsilon,\, t)\big\|_2^2\right] + C_t,
+    \label{eq:weighted_eps_mse}
+\end{equation}
+where $C_t$ is independent of $\theta$.
+\end{proposition}
+\begin{proof}
+Recall the KL divergence between two isotropic $D$-dimensional Gaussians $\mathcal{N}(\tilde{\mu}_t, \tilde{\beta}_t \mathbf{I})$ and $\mathcal{N}(\mu_\theta, \sigma_t^2 \mathbf{I})$:
+\begin{align*}
+    D_{\text{KL}}\big(q(x_{t-1}\mid x_t, x_0)\,\|\,p_\theta(x_{t-1}\mid x_t)\big)
+    &= \frac{1}{2}\Bigg[D\left(\log\frac{\sigma_t^2}{\tilde{\beta}_t} + \frac{\tilde{\beta}_t}{\sigma_t^2} - 1\right) \\
+    &\qquad\quad + \frac{1}{\sigma_t^2}\|\tilde{\mu}_t(x_t, x_0) - \mu_\theta(x_t, t)\|_2^2\Bigg].
+\end{align*}
+Because $\tilde{\beta}_t$ and $\sigma_t^2$ do not depend on $\theta$, the first bracketed quantity defines the constant $C_t$ (vanishing identically when $\sigma_t^2 = \tilde{\beta}_t$). Next, inverting~\eqref{eq:forward_closed} gives $x_0 = \frac{1}{\sqrt{\bar{\alpha}_t}}\big(x_t - \sqrt{1 - \bar{\alpha}_t}\,\epsilon\big)$. Substituting this expression into~\eqref{eq:posterior_params} and applying $\beta_t + \alpha_t(1 - \bar{\alpha}_{t-1}) = 1 - \bar{\alpha}_t$ yields:
+\begin{align*}
+    \tilde{\mu}_t(x_t, x_0)
+    &= \frac{\sqrt{\bar{\alpha}_{t-1}}\,\beta_t}{1 - \bar{\alpha}_t} \cdot \frac{x_t - \sqrt{1 - \bar{\alpha}_t}\,\epsilon}{\sqrt{\bar{\alpha}_t}} + \frac{\sqrt{\alpha_t}\,(1 - \bar{\alpha}_{t-1})}{1 - \bar{\alpha}_t}\, x_t \\
+    &= \frac{1}{\sqrt{\alpha_t}}\left[\frac{\beta_t + \alpha_t(1 - \bar{\alpha}_{t-1})}{1 - \bar{\alpha}_t}\, x_t - \frac{\beta_t}{\sqrt{1 - \bar{\alpha}_t}}\,\epsilon\right]
+    = \frac{1}{\sqrt{\alpha_t}}\left(x_t - \frac{\beta_t}{\sqrt{1 - \bar{\alpha}_t}}\,\epsilon\right).
+\end{align*}
+Comparing this target with the unclipped noise parameterization $\mu_\theta(x_t, t) = \frac{1}{\sqrt{\alpha_t}}\left(x_t - \frac{\beta_t}{\sqrt{1 - \bar{\alpha}_t}}\,\epsilon_\theta(x_t, t)\right)$, the $x_t$ terms cancel exactly:
+\begin{equation*}
+    \tilde{\mu}_t(x_t, x_0) - \mu_\theta(x_t, t) = -\frac{\beta_t}{\sqrt{\alpha_t\,(1 - \bar{\alpha}_t)}}\big(\epsilon - \epsilon_\theta(x_t, t)\big).
+\end{equation*}
+Taking the squared $L_2$ norm, multiplying by $\frac{1}{2\sigma_t^2}$, and taking expectations over $x_0$ and $\epsilon \sim \mathcal{N}(0, \mathbf{I})$ yields~\eqref{eq:weighted_eps_mse}. Note that $\mathcal{L}_{\text{simple}}$ in~\eqref{eq:l_simple} is obtained by dropping the timestep-dependent weight $w_t = \frac{\beta_t^2}{2\sigma_t^2\alpha_t(1-\bar{\alpha}_t)}$ (and absorbing $L_0$ as the unweighted $t=1$ case), which down-weights low-noise small-$t$ terms so training capacity focuses on perceptually salient coarse-to-fine denoising at larger $t$.
+\end{proof}
 
 During evaluation, $\mathcal{L}_{\text{VLB}}$ is measured in bits per dimension ($\text{bpd} = \frac{\mathcal{L}_{\text{VLB}}}{D \ln 2}$) using the clipped posterior variance $\Sigma_\theta(x_t, t) = \tilde{\sigma}_t^2 \mathbf{I}$ (where $\tilde{\sigma}_t^2 = \tilde{\beta}_t$ for $t \ge 2$ and $\tilde{\sigma}_1^2 = \beta_1$). This matches the true posterior variance in $L_{t-1}$ so that each KL term simplifies to a scaled mean-squared error:
 \begin{equation}
@@ -193,7 +277,7 @@ with $\delta_-(x) = x - \frac{1}{255}$ (or $-\infty$ if $x < -0.999$) and $\delt
 In addition, the cumulative KL along the reverse trajectory yields the \textbf{Rate-Distortion} curve at reverse steps $k = T - t + 1 \in \{100, 200, \dots, 1000\}$:
 \begin{equation}
     \text{Rate}(k) = \frac{1}{D \ln 2}\left(L_T + \sum_{s=0}^{k-1} L_{T-s-1}\right), \qquad
-    \text{Distortion}(k) = \sqrt{\frac{1}{D}\left\|\hat{x}_{0,[0,255]}(x_t, t) - x_{0,[0,255]}\right\|^2},
+    \text{Distortion}(k) = \sqrt{\frac{1}{D}\left\|\hat{x}_{0,[0,255]} - x_{0,[0,255]}\right\|_2^2},
 \end{equation}
 where $x_{[0,255]} = 127.5\,(x + 1)$ and the summation omits $L_0$ at $t=1$.
 
@@ -289,7 +373,11 @@ Setting $\eta = 0$ directly enables two deterministic diagnostic capabilities:
     \begin{equation}
         x_{t_{\text{next}}} = \sqrt{\bar{\alpha}_{t_{\text{next}}}}\left(\frac{x_t}{\sqrt{\bar{\alpha}_t}} + \left(\sqrt{\frac{1 - \bar{\alpha}_{t_{\text{next}}}}{\bar{\alpha}_{t_{\text{next}}}}} - \sqrt{\frac{1 - \bar{\alpha}_t}{\bar{\alpha}_t}}\right)\epsilon_\theta(x_t, t)\right),
     \end{equation}
-    and decoding $x_{\tau_{S-1}} \to \hat{x}_0$ with DDIM ($\eta = 0$) to measure reconstruction MSE on the $[0, 1]$ pixel scale.
+    and decoding $x_{\tau_{S-1}} \to \hat{x}_0$ with DDIM ($\eta = 0$) to measure reconstruction MSE on the $[0, 1]$ pixel scale:
+    \begin{equation}
+        \text{Recon MSE} = \frac{1}{D}\left\|\frac{\text{clip}(\hat{x}_0, -1, 1) + 1}{2} - \frac{x_0 + 1}{2}\right\|_2^2.
+        \label{eq:ode_recon_mse}
+    \end{equation}
     \item \textbf{Spherical Linear Interpolation (SLERP):} Interpolating between initial noise tensors $v_0, v_1 \sim \mathcal{N}(0, \mathbf{I})$ along great circles on the hypersphere:
     \begin{equation}
         \begin{aligned}
@@ -368,13 +456,66 @@ Training in \texttt{run.py} uses fused Adam on CUDA with linear learning rate wa
 
 For sampling, cosine runs use constant stride $\lfloor (T/\text{steps})\cdot i \rfloor$ and \texttt{clip\_denoised=True}, whereas linear DDIM runs default to \texttt{clip\_denoised=False} (supporting both \texttt{linear} and \texttt{quad} spacing, as well as $\eta \ge 0$ and $\eta = \text{`hat'}$).
 
+\section{Evaluation Metrics Formulations}
+\label{sec:eval_metrics}
+While likelihood (VLB $\text{bpd}$, Equation~\eqref{eq:vlb}), Rate-Distortion curves, and ODE reconstruction MSE (Equation~\eqref{eq:ode_recon_mse}) are defined directly in pixel/latent space in Chapter~2, perceptual quality, distribution coverage, and memorization diagnostics are computed in \path{src/eval.py} and \path{src/metrics.py} over 2048-dimensional Inception-v3 \texttt{pool3} feature embeddings $\phi(x) \in \mathbb{R}^{2048}$ (replicated to 3 channels for grayscale datasets) and $[0, 1]^D$ pixel vectors:
+
+\begin{itemize}
+    \item \textbf{Fr\'echet Inception Distance (FID)~\cite{heusel2017fid}:} Models real and generated feature distributions as multivariate Gaussians $\mathcal{N}(\mu_r, \Sigma_r)$ and $\mathcal{N}(\mu_g, \Sigma_g)$ and computes the squared Wasserstein-2 distance:
+    \begin{equation}
+        \text{FID}(p_{\text{real}}, p_{\text{gen}}) = \|\mu_r - \mu_g\|_2^2 + \operatorname{Tr}\!\left(\Sigma_r + \Sigma_g - 2(\Sigma_r \Sigma_g)^{1/2}\right).
+    \end{equation}
+
+    \item \textbf{Inception Score (IS)~\cite{salimans2016improved}:} Evaluates image sharpness (low conditional label entropy) and class diversity (high marginal label entropy) via the pretrained Inception-v3 classifier $p(y \mid x)$ on CIFAR-10, reported as mean $\pm$ standard deviation across 10 splits:
+    \begin{equation}
+        \text{IS}(p_{\text{gen}}) = \exp\!\left(\mathbb{E}_{x \sim p_{\text{gen}}}\!\left[D_{\text{KL}}\!\left(p(y \mid x) \,\|\, p(y)\right)\right]\right), \qquad p(y) = \int p(y \mid x)\, p_{\text{gen}}(x)\, dx.
+    \end{equation}
+
+    \item \textbf{Kernel Inception Distance (KID)~\cite{binkowski2018kid}:} Computes an unbiased Maximum Mean Discrepancy ($\text{MMD}^2$) estimator averaged over random subsets of size $m = n = 1000$ using the cubic polynomial kernel $k(u, v) = \left(\frac{u^\top v}{d} + 1\right)^3$ ($d = 2048$):
+    \begin{equation}
+        \begin{aligned}
+            \widehat{\text{MMD}}^2_u(\Phi_r, \Phi_g) &= \frac{1}{m(m-1)}\sum_{i\neq j} k(\phi_i^r, \phi_j^r) + \frac{1}{n(n-1)}\sum_{i\neq j} k(\phi_i^g, \phi_j^g) \\
+            &\quad - \frac{2}{mn}\sum_{i=1}^m\sum_{j=1}^n k(\phi_i^r, \phi_j^g).
+        \end{aligned}
+    \end{equation}
+
+    \item \textbf{Precision, Recall, and $F_1$~\cite{kynkaanniemi2019pr}:} Approximates the support of a feature set $\Phi = \{\phi_1, \dots, \phi_N\}$ by the union of Euclidean $k$-NN hyperspheres $B_k(\phi_i) = \{\phi : \|\phi - \phi_i\|_2 \le r_k(\phi_i)\}$, where $r_k(\phi_i)$ is the distance from $\phi_i$ to its $k$-th nearest neighbor in $\Phi$:
+    \begin{equation}
+        \text{Precision} = \frac{1}{N_g}\sum_{j=1}^{N_g} \mathbf{1}\!\left[\phi_j^g \in \bigcup_{i=1}^{N_r} B_k^r(\phi_i^r)\right], \qquad
+        \text{Recall} = \frac{1}{N_r}\sum_{i=1}^{N_r} \mathbf{1}\!\left[\phi_i^r \in \bigcup_{j=1}^{N_g} B_k^g(\phi_j^g)\right],
+    \end{equation}
+    with harmonic summary $F_1 = \frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}}$.
+
+    \item \textbf{Density and Coverage ($k = 5$)~\cite{naeem2020dc}:} To mitigate Precision/Recall sensitivity to outlier real manifolds, \texttt{src/metrics.py} evaluates:
+    \begin{align}
+        \text{Density} &= \frac{1}{k N_g}\sum_{j=1}^{N_g}\sum_{i=1}^{N_r} \mathbf{1}\!\left[\|\phi_j^g - \phi_i^r\|_2 \le r_k(\phi_i^r)\right], \\
+        \text{Coverage} &= \frac{1}{N_r}\sum_{i=1}^{N_r} \mathbf{1}\!\left[\exists\, j \in \{1,\dots,N_g\} : \|\phi_j^g - \phi_i^r\|_2 \le r_k(\phi_i^r)\right].
+    \end{align}
+
+    \item \textbf{$K$-Means Mode Diagnostics and Feature Diversity:} Fitting $K \in \{20, 100\}$ centroids $\{\mu_c\}_{c=1}^K$ on real training features induces empirical cluster probabilities $p_{\text{real}}(c)$ and $p_{\text{gen}}(c)$ (clamped at $10^{-8}$ for numerical stability in KL):
+    \begin{align}
+        \text{ModeCov}_K &= \frac{1}{K}\sum_{c=1}^{K} \mathbf{1}[n_{\text{gen}}(c) > 0], \qquad
+        \text{ModeKL}_K = \sum_{c=1}^{K} p_{\text{gen}}(c)\ln\frac{p_{\text{gen}}(c)}{p_{\text{real}}(c)}, \\
+        H_{\text{norm}, K} &= -\frac{\sum_{c: p_{\text{gen}}(c) > 0} p_{\text{gen}}(c)\ln p_{\text{gen}}(c)}{\ln K}.
+    \end{align}
+    Additionally, the pairwise feature diversity ratio over $N_{\text{div}} = 5{,}000$ samples is $\frac{\mathbb{E}_{i\neq j}[\|\phi_i^g - \phi_j^g\|_2]}{\mathbb{E}_{i\neq j}[\|\phi_i^r - \phi_j^r\|_2]}$.
+
+    \item \textbf{$L_2$ Nearest-Neighbor Memorization Diagnostics:} For each query $q$ (generated or held-out test) against training set $\mathcal{D}_{\text{train}}$ under distance $d(q, x)$ (flip-invariant $\min\{\|q - x\|_2, \|q - \text{flip}(x)\|_2\}$ in pixel space $[0, 1]^D$ when \texttt{hflip=True}, and Euclidean distance in 2048-d feature space), let $d_1(q) \le d_2(q)$ denote the 1-NN and 2-NN distances:
+    \begin{equation}
+        d_1(q) = \min_{x \in \mathcal{D}_{\text{train}}} d(q, x), \qquad
+        r(q) = \frac{d_1(q)}{d_2(q)}, \qquad
+        \Delta_{\text{test-gen}} = \bar{d}_{1,\text{test}} - \bar{d}_{1,\text{gen}},
+    \end{equation}
+    together with the 5th percentile $p_{05}(d_1)$ and the near-copy memorization fraction $\mathbb{P}\big(r(q) < 0.7\big)$.
+\end{itemize}
+
 % -------------------- CHAPTER 4 --------------------
 \chapter{EXPERIMENT AND RESULT}
 
 \section{Experimental Setup and Evaluation Protocol}
 Experiments were executed across Kaggle T4$\times$2, Google Colab, and Modal L4/L40S GPUs. Note that in the completed CIFAR-10 runs (\texttt{cifar10} and \texttt{cifar10\_cosine}), batch size was scaled to $256$ on $1\times\text{L40S}$ with auto-scaled learning rate $\text{lr} = 2\times 10^{-4}\sqrt{256/128} \approx 2.83\times 10^{-4}$ for $100\text{k}$ steps ($25.6\text{M}$ image presentations, about one quarter of the DDPM paper's $800\text{k}\times 128 = 102.4\text{M}$). CelebA-64 and Bedroom-64 runs were trained for $200\text{k}$ steps (out of the $500\text{k}$-step preset ceiling).
 
-Using \texttt{src/eval.py}, EMA checkpoints are evaluated with the following protocol:
+Using \texttt{src/eval.py} (with metric definitions in Section~\ref{sec:eval_metrics}), EMA checkpoints are evaluated with the following protocol:
 \begin{itemize}
     \item \textbf{Sample Quality:} FID (and Inception Score on CIFAR-10) computed via \texttt{torch-fidelity} using 50,000 generated samples for CIFAR-10, CelebA-64, and Bedroom-64 (10,000 samples for MNIST and Fashion-MNIST), evaluated against 50,000 training images (\texttt{seed=0}). For CelebA-64 and Bedroom-64, FID is additionally evaluated against a 5,000-image held-out test set (\texttt{test\_fid}). Intermediate milestones along the training curve use 10,000 generated samples for faster evaluation.
     \item \textbf{Likelihood \& Rate-Distortion:} Exact VLB negative log-likelihood (bits/dim) and progressive Rate-Distortion RMSE (on $[0, 255]$ scale) evaluated over 256 held-out test images.
@@ -697,7 +838,7 @@ Mode collapse---the failure of a generator to capture all modes of $p_{\text{dat
 \label{sec:gan_results}
 
 \subsection{Diagnostics Beyond FID: Fidelity, Coverage, and Memorization}
-Because FID~\cite{heusel2017fid} and Inception Score~\cite{salimans2016improved} collapse fidelity and diversity into scalar summaries (and FID assumes Gaussian feature statistics), we evaluate all four CIFAR-10 runs in \path{src/metrics.py} using a comprehensive diagnostic suite on 2048-dimensional Inception-v3 features:
+Because FID~\cite{heusel2017fid} and Inception Score~\cite{salimans2016improved} collapse fidelity and diversity into scalar summaries (and FID assumes Gaussian feature statistics), we evaluate all four CIFAR-10 runs in \path{src/metrics.py} using the diagnostic suite formulated in Section~\ref{sec:eval_metrics} on 2048-dimensional Inception-v3 features:
 \begin{itemize}
     \item \textbf{Unbiased Distance \& Precision/Recall:} Kernel Inception Distance (KID)~\cite{binkowski2018kid} as an unbiased MMD estimator; \emph{Precision} (fraction of generated samples falling inside $k$-NN manifolds of real images, measuring sample fidelity) and \emph{Recall} (fraction of real images falling inside $k$-NN manifolds of generated samples, measuring mode coverage)~\cite{kynkaanniemi2019pr}.
     \item \textbf{Density, Coverage, and $K$-Mode Divergence:} Naeem et al.'s \emph{Density} and \emph{Coverage} ($k=5$)~\cite{naeem2020dc}, which are less sensitive to outlier real manifolds than Precision/Recall; $K$-means clustering ($K \in \{20, 100\}$) fit on real features to measure fraction of occupied modes, normalized entropy $H(p_{\text{gen}}) / \ln K$, and mode divergence $D_{\text{KL}}(p_{\text{gen}} \,\|\, p_{\text{real}})$; plus pairwise feature $L_2$ diversity ratio.
