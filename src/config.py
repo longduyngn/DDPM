@@ -138,16 +138,16 @@ PRESETS = {
         ddim_spacing='linear',
     ),
     # Fair-comparison GAN baselines across all datasets:
-    # - Baseline 1 (sngan): Spectral-Norm ResNet + 16x16 self-attention + Hinge loss (SNGAN/SAGAN)
+    # - Baseline 1 (sngan): Paper-exact Miyato et al. (2018) SNGAN-ResNet (sn_g=False, n_dis=5, Hinge loss)
     # - Baseline 3 (dcgan): Classic Radford et al. DCGAN + non-saturating BCE loss (exhibits mode collapse)
     # Real-image budget matches DDPM runs:
     #   CIFAR-10 & CelebA-64 = 25.6M, Bedroom-64 = 12.8M, MNIST = 3.84M, Fashion-MNIST = 5.12M, 256x256 = 32M.
     'cifar10_sngan': Config(
         name='cifar10_sngan', dataset='cifar10', image_size=32, channels=3,
         model_type='sngan', base_ch=256, d_base_ch=128, ch_mults=(1, 1, 1),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=128, total_steps=100_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=1000, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=128, total_steps=40_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
         ema_decay=0.9999, hflip=True,
     ),
     'cifar10_dcgan': Config(
@@ -160,9 +160,9 @@ PRESETS = {
     'mnist_sngan': Config(
         name='mnist_sngan', dataset='mnist', image_size=32, channels=1,
         model_type='sngan', base_ch=128, d_base_ch=64, ch_mults=(1, 1, 1),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=128, total_steps=15_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=128, total_steps=6_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=200, grad_clip=0.0,
         ema_decay=0.9999, hflip=False,
     ),
     'mnist_dcgan': Config(
@@ -175,9 +175,9 @@ PRESETS = {
     'fashion_mnist_sngan': Config(
         name='fashion_mnist_sngan', dataset='fashionmnist', image_size=32, channels=1,
         model_type='sngan', base_ch=128, d_base_ch=64, ch_mults=(1, 1, 1),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=128, total_steps=20_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=128, total_steps=8_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=200, grad_clip=0.0,
         ema_decay=0.9999, hflip=False,
     ),
     'fashion_mnist_dcgan': Config(
@@ -191,9 +191,9 @@ PRESETS = {
     'celeba64_sngan': Config(
         name='celeba64_sngan', dataset='celeba', image_size=64, channels=3,
         model_type='sngan', base_ch=64, d_base_ch=64, ch_mults=(1, 2, 4, 8),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=128, total_steps=100_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=1000, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=128, total_steps=40_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
         ema_decay=0.9999, hflip=True,
     ),
     'celeba64_dcgan': Config(
@@ -206,9 +206,9 @@ PRESETS = {
     'celeba_sngan': Config(
         name='celeba_sngan', dataset='celeba', image_size=64, channels=3,
         model_type='sngan', base_ch=64, d_base_ch=64, ch_mults=(1, 2, 4, 8),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=128, total_steps=100_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=1000, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=128, total_steps=40_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
         ema_decay=0.9999, hflip=True,
     ),
     'celeba_dcgan': Config(
@@ -221,9 +221,9 @@ PRESETS = {
     'bedroom64_sngan': Config(
         name='bedroom64_sngan', dataset='bedroom', image_size=64, channels=3,
         model_type='sngan', base_ch=64, d_base_ch=64, ch_mults=(1, 2, 4, 8),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=64, total_steps=100_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=1000, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=64, total_steps=40_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
         ema_decay=0.9999, hflip=False,
     ),
     'bedroom64_dcgan': Config(
@@ -237,9 +237,9 @@ PRESETS = {
     'celeba_hq_sngan': Config(
         name='celeba_hq_sngan', dataset='celeba_hq', image_size=256, channels=3,
         model_type='sngan', base_ch=64, d_base_ch=64, ch_mults=(1, 1, 2, 4, 8, 8),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=64, total_steps=250_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=1000, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=64, total_steps=100_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
         ema_decay=0.9999, hflip=True,
     ),
     'celeba_hq_dcgan': Config(
@@ -252,9 +252,9 @@ PRESETS = {
     'bedroom_sngan': Config(
         name='bedroom_sngan', dataset='bedroom', image_size=256, channels=3,
         model_type='sngan', base_ch=64, d_base_ch=64, ch_mults=(1, 1, 2, 4, 8, 8),
-        attn_resolutions=(16,), num_heads=1, sn_g=True,
-        z_dim=128, batch_size=64, total_steps=250_000, n_dis=2,
-        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=1000, grad_clip=0.0,
+        attn_resolutions=(), num_heads=1, sn_g=False,
+        z_dim=128, batch_size=64, total_steps=100_000, n_dis=5,
+        lr=2e-4, beta1=0.0, beta2=0.9, warmup_steps=500, grad_clip=0.0,
         ema_decay=0.9999, hflip=False,
     ),
     'bedroom_dcgan': Config(

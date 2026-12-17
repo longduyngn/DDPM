@@ -94,7 +94,8 @@ def parse_args():
     p.add_argument('--log-every', type=int, default=200)
     p.add_argument('--sample-every', type=int, default=5000)
     p.add_argument('--save-minutes', type=float, default=15)
-    p.add_argument('--milestone-every', type=int, default=25000)
+    p.add_argument('--milestone-every', type=int, default=0,
+                   help='EMA snapshot interval (0=auto: 25000 or total_steps//5 for <=100k runs)')
 
     # Evaluation & sampling overrides (defaults come from paper preset)
     p.add_argument('--eval-out', help='report output dir (default: <out>/<run>/report)')
@@ -271,6 +272,7 @@ def train_stage(args, cfg, rank, world, device):
 
     start = last_log = last_save = time.time()
     last_log_step = step = start_step
+    milestone_every = args.milestone_every or (25000 if cfg.total_steps >= 100000 else max(1000, cfg.total_steps // 5))
     loss_sum = torch.zeros((), device=device)
     loss_d_sum = torch.zeros((), device=device)
     stop = torch.zeros((), device=device)
@@ -402,7 +404,7 @@ def train_stage(args, cfg, rank, world, device):
             loss_sum.zero_()
             last_log, last_log_step = now, step
 
-        if step % args.milestone_every == 0:
+        if step % milestone_every == 0:
             save(step, milestone=True)
             last_save = time.time()
         elif time.time() - last_save > args.save_minutes * 60:

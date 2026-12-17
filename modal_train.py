@@ -1,11 +1,11 @@
 """End-to-end DDPM/DDIM & GAN training and evaluation on Modal GPUs.
 
-    modal run --detach modal_train.py --run cifar10
-    modal run --detach modal_train.py --run cifar10_sngan
-    modal run --detach modal_train.py --run cifar10_dcgan
-    modal run --detach modal_train.py --run cifar10_sngan --resume --hours 4
-    DDPM_GPU=L40S modal run --detach modal_train.py --run cifar10_sngan
-    modal run --detach modal_train.py --run cifar10 --eval-only --ddim-sweep
+    modal run --detach modal_train.py::main --run cifar10
+    modal run --detach modal_train.py::main --run cifar10_sngan
+    modal run --detach modal_train.py::main --run cifar10_dcgan
+    modal run --detach modal_train.py::main --run cifar10_sngan --resume --hours 4
+    DDPM_GPU=L40S modal run --detach modal_train.py::main --run cifar10_sngan
+    modal run --detach modal_train.py::main --run cifar10 --eval-only --ddim-sweep
     modal run modal_train.py::compare --runs cifar10,cifar10_cosine,cifar10_sngan,cifar10_dcgan
 """
 import glob

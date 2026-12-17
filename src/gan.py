@@ -123,7 +123,11 @@ class SNGANGenerator(nn.Module):
 
 
 class SNGANDiscriminator(nn.Module):
-    """Miyato et al. (2018) Spectral-Norm ResNet Discriminator with global sum pooling."""
+    """Miyato et al. (2018) Spectral-Norm ResNet Discriminator with global sum pooling.
+
+    For 32x32 (Table 4b), downsamples twice (32->16->8) followed by two 8x8 ResBlocks.
+    For 64x64 / 256x256 (Table 6), downsamples at every stage down to 4x4 + one 4x4 ResBlock.
+    """
 
     def __init__(self, cfg):
         super().__init__()
@@ -132,11 +136,14 @@ class SNGANDiscriminator(nn.Module):
         layers = []
         cur_ch = cfg.channels
         res = cfg.image_size
+        is_cifar_table4 = (cfg.image_size == 32 and len(mults) == 3)
         for i, mult in enumerate(mults):
             out_ch = ch * mult
-            layers.append(DiscResBlock(cur_ch, out_ch, downsample=True, first=(i == 0)))
+            down = not (is_cifar_table4 and i == len(mults) - 1)
+            layers.append(DiscResBlock(cur_ch, out_ch, downsample=down, first=(i == 0)))
             cur_ch = out_ch
-            res //= 2
+            if down:
+                res //= 2
             if res in cfg.attn_resolutions:
                 layers.append(SelfAttention(cur_ch, num_heads=cfg.num_heads, use_sn=True))
         layers.append(DiscResBlock(cur_ch, cur_ch, downsample=False, first=False))
