@@ -1,0 +1,3 @@
+[submodule "VAE-MNIST"]
+	path = VAE-MNIST
+	url = https://github.com/longduyngn/VAE-MNIST.git
