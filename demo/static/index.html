@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CelebA-64 Diffusion Live Demo</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">64×64</div>
+      <div>
+        <h1>CelebA-64 Diffusion Live Demo</h1>
+        <p class="subtitle">PixelCNN++ U-Net (78.70M params) · DDPM &amp; DDIM Probability Flow ODE</p>
+      </div>
+    </div>
+
+    <div class="header-controls">
+      <label class="ckpt-picker">
+        <span>Checkpoint</span>
+        <select id="ckptSelect"></select>
+      </label>
+      <div class="pill" id="devicePill">Loading...</div>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="sample" role="tab">1. Live Denoising (x_T → x_0)</button>
+    <button class="tab" data-tab="slerp" role="tab">2. SLERP Interpolation</button>
+    <button class="tab" data-tab="reconstruct" role="tab">3. ODE Reconstruction (x_0 ↔ x_T)</button>
+  </nav>
+
+  <main class="container">
+    <!-- ==================== TAB 1: LIVE DENOISING ==================== -->
+    <section id="tab-sample" class="panel active">
+      <div class="workspace">
+        <aside class="controls card">
+          <h2>Sampling Controls</h2>
+
+          <div class="field">
+            <label>Sampler</label>
+            <div class="segmented" id="samplerGroup">
+              <button type="button" class="seg active" data-val="ddim">DDIM</button>
+              <button type="button" class="seg" data-val="ddpm">DDPM (1000)</button>
+            </div>
+          </div>
+
+          <div class="field" id="stepsField">
+            <div class="field-head">
+              <label for="stepsRange">DDIM Steps (S)</label>
+              <span class="mono" id="stepsVal">50</span>
+            </div>
+            <input id="stepsRange" type="range" min="10" max="200" step="5" value="50" />
+            <div class="quick-row">
+              <button type="button" class="chip" data-steps="20">20 (~4s)</button>
+              <button type="button" class="chip active" data-steps="50">50 (~10s)</button>
+              <button type="button" class="chip" data-steps="100">100 (~19s)</button>
+            </div>
+          </div>
+
+          <div class="field" id="etaField">
+            <div class="field-head">
+              <label for="etaRange">Stochasticity (η)</label>
+              <span class="mono" id="etaVal">0.00</span>
+            </div>
+            <input id="etaRange" type="range" min="0" max="1" step="0.05" value="0" />
+            <div class="hint">η = 0.0: deterministic ODE · η = 1.0: stochastic</div>
+          </div>
+
+          <div class="field">
+            <label>Output Layout</label>
+            <div class="segmented" id="batchGroup">
+              <button type="button" class="seg active" data-val="1">Single Face</button>
+              <button type="button" class="seg" data-val="4">2×2 Grid</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="seedInput">Noise Seed</label>
+            <div class="seed-row">
+              <input id="seedInput" type="number" value="42" />
+              <button type="button" id="randSeedBtn" class="btn-secondary">Random</button>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="button" id="runSampleBtn" class="btn-primary">Generate Live</button>
+            <button type="button" id="stopSampleBtn" class="btn-danger" disabled>Stop</button>
+          </div>
+
+          <div class="status-box" id="sampleStatus">Ready. Click Generate Live to stream denoising.</div>
+        </aside>
+
+        <div class="stage">
+          <div class="dual-view">
+            <div class="canvas-card card">
+              <div class="card-head">
+                <h3>Noisy State x<sub>t</sub></h3>
+                <span class="badge mono" id="xtBadge">t = —</span>
+              </div>
+              <div class="img-wrap">
+                <img id="xtImg" alt="Noisy latent x_t" />
+                <div class="placeholder" id="xtPlaceholder">Waiting to start…</div>
+              </div>
+            </div>
+
+            <div class="canvas-card card">
+              <div class="card-head">
+                <h3>Predicted Clean x̂<sub>0</sub>(x<sub>t</sub>, t)</h3>
+                <span class="badge accent mono" id="x0Badge">Step 0 / 0</span>
+              </div>
+              <div class="img-wrap">
+                <img id="x0Img" alt="Predicted clean x0_hat" />
+                <div class="placeholder" id="x0Placeholder">Waiting to start…</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="telemetry card">
+            <div class="stats-grid">
+              <div class="stat">
+                <span class="stat-label">Progress</span>
+                <span class="stat-value mono" id="statProgress">0 / 0</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Timestep t</span>
+                <span class="stat-value mono" id="statT">—</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">ᾱ<sub>t</sub> (Signal)</span>
+                <span class="stat-value mono" id="statAlphaBar">—</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">SNR(t)</span>
+                <span class="stat-value mono" id="statSnr">—</span>
+              </div>
+              <div class="stat">
+                <span class="stat-label">Elapsed / Speed</span>
+                <span class="stat-value mono" id="statSpeed">—</span>
+              </div>
+            </div>
+
+            <div class="snr-bar-wrap">
+              <div class="snr-bar-labels">
+                <span>Signal √ᾱ<sub>t</sub></span>
+                <span>Noise √(1 − ᾱ<sub>t</sub>)</span>
+              </div>
+              <div class="snr-bar">
+                <div class="snr-signal" id="snrSignalBar" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="replay card">
+            <div class="replay-row">
+              <button type="button" id="playReplayBtn" class="btn-secondary" disabled>Play Replay</button>
+              <input id="replayScrubber" type="range" min="0" max="0" value="0" disabled />
+              <span class="mono" id="replayLabel">0 / 0</span>
+              <a id="downloadPngBtn" class="btn-secondary disabled" download="celeba64_sample.png">Save PNG</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SLERP INTERPOLATION ==================== -->
+    <section id="tab-slerp" class="panel">
+      <div class="card slerp-controls">
+        <div class="slerp-grid">
+          <div class="field">
+            <label for="slerpSeedA">Seed A</label>
+            <div class="seed-row">
+              <input id="slerpSeedA" type="number" value="11" />
+              <button type="button" id="randSlerpABtn" class="btn-secondary">Rand</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="slerpSeedB">Seed B</label>
+            <div class="seed-row">
+              <input id="slerpSeedB" type="number" value="77" />
+              <button type="button" id="randSlerpBBtn" class="btn-secondary">Rand</button>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-head">
+              <label for="slerpFrames">Frames</label>
+              <span class="mono" id="slerpFramesVal">6</span>
+            </div>
+            <input id="slerpFrames" type="range" min="3" max="9" step="1" value="6" />
+          </div>
+          <div class="field">
+            <div class="field-head">
+              <label for="slerpSteps">DDIM Steps</label>
+              <span class="mono" id="slerpStepsVal">25</span>
+            </div>
+            <input id="slerpSteps" type="range" min="10" max="100" step="5" value="25" />
+          </div>
+          <div class="slerp-actions">
+            <button type="button" id="runSlerpBtn" class="btn-primary">Run SLERP</button>
+            <button type="button" id="stopSlerpBtn" class="btn-danger" disabled>Stop</button>
+          </div>
+        </div>
+        <div class="status-box" id="slerpStatus">Interpolates along a great circle in x<sub>T</sub> and decodes deterministically with DDIM (η = 0).</div>
+      </div>
+
+      <div class="card slerp-stage">
+        <div class="card-head">
+          <h3>Latent Great-Circle Interpolation Strip</h3>
+          <span class="badge mono" id="slerpBadge">Idle</span>
+        </div>
+        <div id="slerpStripWrap" class="slerp-strip-wrap">
+          <img id="slerpStripImg" alt="SLERP live strip" />
+          <div id="slerpCards" class="slerp-cards hidden"></div>
+          <div class="placeholder" id="slerpPlaceholder">Click Run SLERP to watch all interpolated faces emerge from noise…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: ODE RECONSTRUCTION ==================== -->
+    <section id="tab-reconstruct" class="panel">
+      <div class="card recon-controls">
+        <div class="recon-grid">
+          <div class="field">
+            <label>Input Source</label>
+            <div class="segmented" id="reconSourceGroup">
+              <button type="button" class="seg active" data-val="seed">Generated Seed</button>
+              <button type="button" class="seg" data-val="upload">Upload Image</button>
+            </div>
+          </div>
+
+          <div class="field" id="reconSeedField">
+            <label for="reconSeed">Reference Seed</label>
+            <div class="seed-row">
+              <input id="reconSeed" type="number" value="123" />
+              <button type="button" id="randReconSeedBtn" class="btn-secondary">Rand</button>
+            </div>
+          </div>
+
+          <div class="field hidden" id="reconUploadField">
+            <label for="reconFile">Face Photo (Auto 64×64 Crop)</label>
+            <input id="reconFile" type="file" accept="image/*" />
+          </div>
+
+          <div class="field">
+            <div class="field-head">
+              <label for="reconSteps">ODE Steps (S)</label>
+              <span class="mono" id="reconStepsVal">30</span>
+            </div>
+            <input id="reconSteps" type="range" min="10" max="100" step="5" value="30" />
+          </div>
+
+          <div class="slerp-actions">
+            <button type="button" id="runReconBtn" class="btn-primary">Run ODE Inversion</button>
+            <button type="button" id="stopReconBtn" class="btn-danger" disabled>Stop</button>
+          </div>
+        </div>
+        <div class="status-box" id="reconStatus">Encodes x<sub>0</sub> → x<sub>T</sub> via reversed DDIM ODE, then decodes x<sub>T</sub> → x̂<sub>0</sub> and measures [0, 1] MSE.</div>
+      </div>
+
+      <div class="recon-stage">
+        <div class="canvas-card card">
+          <div class="card-head">
+            <h3>1. Original x<sub>0</sub></h3>
+            <span class="badge mono" id="reconSourceBadge">Input</span>
+          </div>
+          <div class="img-wrap">
+            <img id="reconOrigImg" alt="Original input x0" />
+            <div class="placeholder" id="reconOrigPlaceholder">Waiting…</div>
+          </div>
+        </div>
+
+        <div class="canvas-card card">
+          <div class="card-head">
+            <h3>2. Inverted Latent x<sub>T</sub></h3>
+            <span class="badge mono" id="reconLatentBadge">ODE Encode</span>
+          </div>
+          <div class="img-wrap">
+            <img id="reconLatentImg" alt="Inverted Gaussian latent xT" />
+            <div class="placeholder" id="reconLatentPlaceholder">Waiting…</div>
+          </div>
+        </div>
+
+        <div class="canvas-card card">
+          <div class="card-head">
+            <h3>3. Reconstructed x̂<sub>0</sub></h3>
+            <span class="badge accent mono" id="reconOutBadge">ODE Decode</span>
+          </div>
+          <div class="img-wrap">
+            <img id="reconOutImg" alt="ODE reconstructed x0_hat" />
+            <div class="placeholder" id="reconOutPlaceholder">Waiting…</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="telemetry card">
+        <div class="stats-grid recon-stats">
+          <div class="stat">
+            <span class="stat-label">Phase</span>
+            <span class="stat-value mono" id="reconPhase">Idle</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Reconstruction MSE ([0, 1])</span>
+            <span class="stat-value mono accent-text" id="reconMse">—</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">PSNR</span>
+            <span class="stat-value mono" id="reconPsnr">—</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Elapsed</span>
+            <span class="stat-value mono" id="reconElapsed">—</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
